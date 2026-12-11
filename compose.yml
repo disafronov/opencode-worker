@@ -1,0 +1,99 @@
+services:
+  opencode:
+    image: ghcr.io/disafronov/opencode-runtime:2.1.0
+    restart: always
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    ports:
+      - "${OPENCODE_BIND_ADDRESS:-127.0.0.1}:${OPENCODE_PORT:-4096}:4096"
+
+    env_file:
+      - .opencode.env
+
+    volumes:
+      - workspace:/srv
+      - opencode-home:/home/node
+      - type: bind
+        source: ./config/opencode
+        target: /home/node/.config/opencode
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: git-config
+        target: /etc/gitconfig
+        read_only: true
+        volume:
+          subpath: gitconfig
+          nocopy: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777
+
+    depends_on:
+      kleidophoros:
+        condition: service_healthy
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  code-server:
+    image: codercom/code-server:4.149.1
+    restart: always
+    working_dir: /srv
+
+    ports:
+      - "${CODE_SERVER_BIND_ADDRESS:-127.0.0.1}:${CODE_SERVER_PORT:-4095}:8080"
+
+    env_file:
+      - .code-server.env
+
+    volumes:
+      - code-server-home:/home/coder
+      - workspace:/srv
+      - type: volume
+        source: git-config
+        target: /etc/gitconfig
+        read_only: true
+        volume:
+          subpath: gitconfig
+          nocopy: true
+
+    depends_on:
+      kleidophoros:
+        condition: service_healthy
+
+  kleidophoros:
+    image: ghcr.io/disafronov/kleidophoros:2.0.1
+    restart: always
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+    volumes:
+      - git-config:/srv
+
+    secrets:
+      - git-auth
+      - mcp-auth
+
+    tmpfs:
+      - /run
+      - /var/cache/nginx
+
+secrets:
+  git-auth:
+    file: ./config/git-auth.conf
+  mcp-auth:
+    file: ./config/mcp-auth.json
+
+volumes:
+  workspace:
+  code-server-home:
+  git-config:
+  opencode-home:
