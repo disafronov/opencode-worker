@@ -9,3 +9,4 @@ __pycache__/
 !/config/mcp-auth.json.example
 !/config/opencode/
 !/config/opencode/.gitkeep
+/config/**
