@@ -69,7 +69,7 @@ services:
         condition: service_healthy
 
   kleidophoros:
-    image: ghcr.io/disafronov/kleidophoros:2.0.1
+    image: ghcr.io/disafronov/kleidophoros:2.0.2
     restart: always
     read_only: true
     security_opt:
