@@ -8,5 +8,5 @@ __pycache__/
 !/config/git-auth.conf.example
 !/config/mcp-auth.json.example
 !/config/opencode/
+/config/opencode/**
 !/config/opencode/.gitkeep
-/config/**
