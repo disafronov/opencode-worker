@@ -1,0 +1,8 @@
+{
+  "github": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {
+      "Authorization": "Bearer <github-pat>"
+    }
+  }
+}

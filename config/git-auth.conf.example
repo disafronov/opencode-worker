@@ -1,0 +1,6 @@
+# One lowercase hostname per line; Basic credentials are Base64(username:PAT).
+# Uncomment and replace the placeholders for the hosts you use.
+# github.com "Basic BASE64_GITHUB_USERNAME_AND_PAT";
+# gitlab.com "Basic BASE64_GITLAB_USERNAME_AND_PAT";
+# An explicitly anonymous upstream:
+# git.example.org "";
