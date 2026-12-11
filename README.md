@@ -1,16 +1,62 @@
-# semantic-basic-template
+# OpenCode Worker
 
-This template repository publishes releases from `main`. Stable template tags
-drive automatic propagation to consumers.
+Docker Compose deployment for an OpenCode worker environment.
 
-The shared `.github/workflows/semantic.yml` validates pull requests targeting
-`main` and optional `rc`, and runs semantic-release on pushes to those branches.
+## Services
 
-For consumers that need a release-created push or tag to trigger downstream
-GitHub Actions workflows, configure `SEMANTIC_RELEASE_TOKEN` with a suitable
-personal access token and permissions. The workflow falls back to
-`GITHUB_TOKEN`, but events caused by that token generally do not trigger
-other workflows. Do not require a PAT where downstream workflow triggering
-is unnecessary.
+- `opencode` — OpenCode runtime (`ghcr.io/disafronov/opencode-runtime:2.1.0`)
+- `code-server` — browser-based editor (`codercom/code-server:4.149.1`)
+- `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.1`)
 
-The former `release` branch and its automatic synchronization to `main` are no longer supported.
+## Setup
+
+1. Create local environment files from examples:
+
+   ```sh
+   cp .env.example .env
+   cp .opencode.env.example .opencode.env
+   cp .code-server.env.example .code-server.env
+   ```
+
+2. Set required passwords:
+
+   - `.opencode.env`: set a non-empty `OPENCODE_PASSWORD`
+   - `.code-server.env`: set a non-empty `PASSWORD` (different from `OPENCODE_PASSWORD`)
+
+3. Create local config files from examples:
+
+   ```sh
+   cp config/git-auth.conf.example config/git-auth.conf
+   cp config/mcp-auth.json.example config/mcp-auth.json
+   chmod 600 config/git-auth.conf config/mcp-auth.json
+   ```
+
+   Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
+
+4. Ensure `config/opencode/` exists (mounted read-only into the `opencode` container).
+
+## Run
+
+```sh
+docker compose up -d
+```
+
+After changing Kleidophoros secrets or templates, recreate the proxy container:
+
+```sh
+docker compose up -d --force-recreate kleidophoros
+```
+
+## Ports
+
+- OpenCode: `${OPENCODE_BIND_ADDRESS:-127.0.0.1}:${OPENCODE_PORT:-4096}` -> container `4096`
+- code-server: `${CODE_SERVER_BIND_ADDRESS:-127.0.0.1}:${CODE_SERVER_PORT:-4095}` -> container `8080`
+
+Bind addresses and ports are configured via `.env` (Compose interpolation only).
+
+## Volumes
+
+- `workspace` — shared workspace mounted at `/srv`
+- `opencode-home` — OpenCode home (`/home/node`)
+- `code-server-home` — code-server home (`/home/coder`)
+- `git-config` — generated Git config shared from Kleidophoros
