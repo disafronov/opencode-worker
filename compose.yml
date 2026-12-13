@@ -59,7 +59,7 @@ services:
 
     environment:
       OPENCODE_SERVER: http://opencode:4096
-      RECONCILE_INTERVAL: "300"
+      RECONCILE_INTERVAL: "60"
 
     volumes:
       - type: bind
