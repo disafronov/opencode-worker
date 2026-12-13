@@ -42,6 +42,39 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  dispatch-reconciler:
+    image: ghcr.io/disafronov/opencode-runtime:2.1.1
+    restart: always
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    entrypoint: ["/bin/sh", "/dispatch/reconcile.sh"]
+
+    env_file:
+      - .opencode.env
+
+    environment:
+      OPENCODE_SERVER: http://opencode:4096
+      RECONCILE_INTERVAL: "300"
+
+    volumes:
+      - type: bind
+        source: ./dispatch
+        target: /dispatch
+        read_only: true
+        bind:
+          create_host_path: false
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,mode=1777
+
+    depends_on:
+      - opencode
+
   code-server:
     image: codercom/code-server:4.149.1
     restart: always

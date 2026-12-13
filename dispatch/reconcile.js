@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+// reconcile.js - Keep the integration dispatch state alive.
+//
+// Desired state:
+//   - one dispatcher session with a fixed id;
+//   - one automation per poller payload (*.automation.json in DISPATCH_DIR),
+//     anchored to that session.
+//
+// Every pass is idempotent: it creates what is missing, deletes duplicates,
+// replaces an automation whose code or session changed (carrying the live
+// state over as the bootstrap seed) and resumes a paused one. It never edits
+// an existing session, and it never crashes on a missing server: the caller
+// retries on the next interval.
+"use strict";
+
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+
+const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
+const DISPATCH_DIR = process.env.DISPATCH_DIR || __dirname;
+const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_integration_dispatcher";
+const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Integration work dispatcher";
+const SESSION_AGENT = process.env.DISPATCHER_AGENT || "supervise";
+const SESSION_DIRECTORY = process.env.DISPATCHER_DIRECTORY || "/srv";
+const DRY_RUN = process.argv.includes("--dry-run");
+
+function log(message) {
+  console.log(new Date().toISOString() + " " + message);
+}
+
+// Call one OpenCode HTTP API operation through the CLI. The CLI owns the
+// configured authorization, so this script never handles credentials.
+function api(method, path, payload) {
+  if (DRY_RUN && method !== "get") {
+    log("dry-run: " + method + " " + path + (payload === undefined ? "" : " " + JSON.stringify(payload).slice(0, 160)));
+    return null;
+  }
+  const args = ["--server", SERVER, "api", method, path];
+  if (payload !== undefined) args.push("--data", JSON.stringify(payload));
+  const out = execFileSync("opencode", args, { encoding: "utf8" });
+  return out ? JSON.parse(out) : null;
+}
+
+function isNotFound(err) {
+  const text = String(err && err.message ? err.message : err);
+  return text.indexOf("404") !== -1 || text.indexOf("NotFound") !== -1;
+}
+
+function defaultModel() {
+  try {
+    const res = api("get", "/api/model/default");
+    const data = res && res.data;
+    return data ? { id: data.id || data.modelID, providerID: data.providerID } : null;
+  } catch (err) {
+    log("default model lookup failed: " + (err.message || err));
+    return null;
+  }
+}
+
+// The dispatcher session is the anchor every poller automation sends to.
+function ensureSession() {
+  try {
+    const res = api("get", "/api/session/" + SESSION_ID);
+    const session = res && res.data;
+    if (session && session.id === SESSION_ID) {
+      log("session ok: " + SESSION_ID);
+      return;
+    }
+    log("session check for " + SESSION_ID + " returned an unexpected response; leaving it alone");
+    return;
+  } catch (err) {
+    if (!isNotFound(err)) {
+      log("session check failed: " + (err.message || err));
+      return;
+    }
+  }
+  log("session missing; creating " + SESSION_ID);
+  api("post", "/api/session", {
+    id: SESSION_ID,
+    title: SESSION_TITLE,
+    agent: SESSION_AGENT,
+    model: defaultModel(),
+    location: { directory: SESSION_DIRECTORY }
+  });
+}
+
+function payloadFiles() {
+  return fs
+    .readdirSync(DISPATCH_DIR)
+    .filter((name) => name === "automation.json" || name.endsWith(".automation.json"))
+    .sort();
+}
+
+function ensureAutomation(file) {
+  const desired = JSON.parse(fs.readFileSync(DISPATCH_DIR + "/" + file, "utf8"));
+  desired.sessionID = SESSION_ID;
+
+  const list = (api("get", "/api/experimental/automation") || {}).data || [];
+  const same = list.filter((entry) => entry.name === desired.name);
+  if (same.length === 0) {
+    log(file + ": automation missing; creating " + desired.name);
+    api("post", "/api/experimental/automation", desired);
+    return;
+  }
+
+  // Exactly one automation per name: prefer the one already on our session.
+  const keep = same.find((entry) => entry.sessionID === SESSION_ID) || same[0];
+  for (const extra of same) {
+    if (extra.id === keep.id) continue;
+    log(file + ": duplicate automation " + extra.id + "; deleting");
+    api("delete", "/api/experimental/automation/" + extra.id);
+  }
+
+  if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code) {
+    log(file + ": automation " + keep.id + " differs; replacing (state carried over as seed)");
+    const seeded = Object.assign({}, desired, {
+      action: Object.assign({}, desired.action, {
+        args: keep.state || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
+      })
+    });
+    api("delete", "/api/experimental/automation/" + keep.id);
+    api("post", "/api/experimental/automation", seeded);
+    return;
+  }
+
+  if (keep.status !== "active") {
+    log(file + ": automation " + keep.id + " is " + keep.status + "; resuming");
+    api("post", "/api/experimental/automation/" + keep.id + "/resume");
+    return;
+  }
+
+  log(file + ": automation ok (" + keep.id + ")");
+}
+
+try {
+  ensureSession();
+  for (const file of payloadFiles()) ensureAutomation(file);
+} catch (err) {
+  // A missing server or a transient API error must not stop the loop.
+  log("reconcile failed: " + (err && err.message ? err.message : err));
+}
