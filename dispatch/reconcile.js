@@ -113,9 +113,12 @@ function ensureAutomation(file) {
 
   if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code) {
     log(file + ": automation " + keep.id + " differs; replacing (state carried over as seed)");
+    // The live state is the truth; a not-yet-run automation still carries its
+    // bootstrap seed in args, and dropping it would re-wake handled items.
+    const carried = keep.state || (keep.action && keep.action.args) || null;
     const seeded = Object.assign({}, desired, {
       action: Object.assign({}, desired.action, {
-        args: keep.state || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
+        args: carried || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
       })
     });
     api("delete", "/api/experimental/automation/" + keep.id);
