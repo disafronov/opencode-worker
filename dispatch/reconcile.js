@@ -20,9 +20,9 @@ const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
 const DISPATCH_DIR = process.env.DISPATCH_DIR || __dirname;
 const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_dispatcher";
 const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Dispatcher";
-// The dispatcher does not depend on a specific agent: the pipeline is carried
-// by the prompt, so the server default applies unless one is configured.
-const SESSION_AGENT = process.env.DISPATCHER_AGENT || "";
+// The pipeline is carried by the prompt, not by the agent, but the desired
+// state pins the agent so the session is predictable.
+const SESSION_AGENT = process.env.DISPATCHER_AGENT || "build";
 const SESSION_DIRECTORY = process.env.DISPATCHER_DIRECTORY || "/srv";
 const DRY_RUN = process.argv.includes("--dry-run");
 
@@ -79,16 +79,23 @@ function ensureSession() {
     const res = api("get", "/api/session/" + SESSION_ID);
     const session = res && res.data;
     if (session && session.id === SESSION_ID) {
-      // Converge the model: the session must run on the title model even
-      // when it already exists (the config is the single knob).
+      // Converge the agent and the model: the session must be the configured
+      // agent on the title model even when it already exists (the config is
+      // the single knob).
+      let ok = true;
+      if (session.agent !== SESSION_AGENT) {
+        log("session agent differs; setting " + SESSION_AGENT);
+        api("post", "/api/session/" + SESSION_ID + "/agent", { agent: SESSION_AGENT });
+        ok = false;
+      }
       const desired = titleModel() || defaultModel();
       const current = session.model;
       if (desired && (!current || current.id !== desired.id || current.providerID !== desired.providerID)) {
         log("session model differs; setting " + desired.providerID + "/" + desired.id);
         api("post", "/api/session/" + SESSION_ID + "/model", { model: desired });
-      } else {
-        log("session ok: " + SESSION_ID);
+        ok = false;
       }
+      if (ok) log("session ok: " + SESSION_ID);
       return;
     }
     log("session check for " + SESSION_ID + " returned an unexpected response; leaving it alone");
