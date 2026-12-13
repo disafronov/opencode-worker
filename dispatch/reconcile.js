@@ -59,6 +59,20 @@ function defaultModel() {
   }
 }
 
+// The dispatcher only copies and runs a command, so it uses the cheapest
+// configured model: the one the title agent uses. It is resolved from the
+// server config instead of being hardcoded here.
+function titleModel() {
+  try {
+    const res = api("get", "/api/agent");
+    const title = (res && res.data || []).find((agent) => agent.id === "title");
+    return title && title.model ? title.model : null;
+  } catch (err) {
+    log("title model lookup failed: " + (err.message || err));
+    return null;
+  }
+}
+
 // The dispatcher session is the anchor every poller automation sends to.
 function ensureSession() {
   try {
@@ -80,7 +94,7 @@ function ensureSession() {
   const body = {
     id: SESSION_ID,
     title: SESSION_TITLE,
-    model: defaultModel(),
+    model: titleModel() || defaultModel(),
     location: { directory: SESSION_DIRECTORY }
   };
   if (SESSION_AGENT) body.agent = SESSION_AGENT;
@@ -106,8 +120,12 @@ function ensureAutomation(file) {
     return;
   }
 
-  // Exactly one automation per name: prefer the one already on our session.
-  const keep = same.find((entry) => entry.sessionID === SESSION_ID) || same[0];
+  // Exactly one automation per name: prefer the one that already has the
+  // desired code on our session, then any on our session.
+  const keep =
+    same.find((entry) => entry.action.code === desired.action.code && entry.sessionID === SESSION_ID) ||
+    same.find((entry) => entry.sessionID === SESSION_ID) ||
+    same[0];
   for (const extra of same) {
     if (extra.id === keep.id) continue;
     log(file + ": duplicate automation " + extra.id + "; deleting");
@@ -124,8 +142,11 @@ function ensureAutomation(file) {
         args: carried || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
       })
     });
+    // Create the replacement first: when the API rejects it, the working
+    // automation must survive (a delete-first order emptied the project once).
+    const created = api("post", "/api/experimental/automation", seeded);
+    if (!created) throw new Error("replacement was not created; keeping " + keep.id);
     api("delete", "/api/experimental/automation/" + keep.id);
-    api("post", "/api/experimental/automation", seeded);
     return;
   }
 
