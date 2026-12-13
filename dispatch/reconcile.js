@@ -18,9 +18,11 @@ const fs = require("node:fs");
 
 const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
 const DISPATCH_DIR = process.env.DISPATCH_DIR || __dirname;
-const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_integration_dispatcher";
-const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Integration work dispatcher";
-const SESSION_AGENT = process.env.DISPATCHER_AGENT || "supervise";
+const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_dispatcher";
+const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Dispatcher";
+// The dispatcher does not depend on a specific agent: the pipeline is carried
+// by the prompt, so the server default applies unless one is configured.
+const SESSION_AGENT = process.env.DISPATCHER_AGENT || "";
 const SESSION_DIRECTORY = process.env.DISPATCHER_DIRECTORY || "/srv";
 const DRY_RUN = process.argv.includes("--dry-run");
 
@@ -75,13 +77,14 @@ function ensureSession() {
     }
   }
   log("session missing; creating " + SESSION_ID);
-  api("post", "/api/session", {
+  const body = {
     id: SESSION_ID,
     title: SESSION_TITLE,
-    agent: SESSION_AGENT,
     model: defaultModel(),
     location: { directory: SESSION_DIRECTORY }
-  });
+  };
+  if (SESSION_AGENT) body.agent = SESSION_AGENT;
+  api("post", "/api/session", body);
 }
 
 function payloadFiles() {
@@ -113,9 +116,12 @@ function ensureAutomation(file) {
 
   if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code) {
     log(file + ": automation " + keep.id + " differs; replacing (state carried over as seed)");
+    // The live state is the truth; a not-yet-run automation still carries its
+    // bootstrap seed in args, and dropping it would re-wake handled items.
+    const carried = keep.state || (keep.action && keep.action.args) || null;
     const seeded = Object.assign({}, desired, {
       action: Object.assign({}, desired.action, {
-        args: keep.state || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
+        args: carried || { seen: {}, reviewEpoch: {}, pending: [], lastError: null }
       })
     });
     api("delete", "/api/experimental/automation/" + keep.id);
