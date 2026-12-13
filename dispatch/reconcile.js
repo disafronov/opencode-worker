@@ -20,7 +20,9 @@ const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
 const DISPATCH_DIR = process.env.DISPATCH_DIR || __dirname;
 const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_dispatcher";
 const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Dispatcher";
-const SESSION_AGENT = process.env.DISPATCHER_AGENT || "supervise";
+// The dispatcher does not depend on a specific agent: the pipeline is carried
+// by the prompt, so the server default applies unless one is configured.
+const SESSION_AGENT = process.env.DISPATCHER_AGENT || "";
 const SESSION_DIRECTORY = process.env.DISPATCHER_DIRECTORY || "/srv";
 const DRY_RUN = process.argv.includes("--dry-run");
 
@@ -75,13 +77,14 @@ function ensureSession() {
     }
   }
   log("session missing; creating " + SESSION_ID);
-  api("post", "/api/session", {
+  const body = {
     id: SESSION_ID,
     title: SESSION_TITLE,
-    agent: SESSION_AGENT,
     model: defaultModel(),
     location: { directory: SESSION_DIRECTORY }
-  });
+  };
+  if (SESSION_AGENT) body.agent = SESSION_AGENT;
+  api("post", "/api/session", body);
 }
 
 function payloadFiles() {
