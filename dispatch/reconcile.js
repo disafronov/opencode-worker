@@ -79,7 +79,16 @@ function ensureSession() {
     const res = api("get", "/api/session/" + SESSION_ID);
     const session = res && res.data;
     if (session && session.id === SESSION_ID) {
-      log("session ok: " + SESSION_ID);
+      // Converge the model: the session must run on the title model even
+      // when it already exists (the config is the single knob).
+      const desired = titleModel() || defaultModel();
+      const current = session.model;
+      if (desired && (!current || current.id !== desired.id || current.providerID !== desired.providerID)) {
+        log("session model differs; setting " + desired.providerID + "/" + desired.id);
+        api("post", "/api/session/" + SESSION_ID + "/model", { model: desired });
+      } else {
+        log("session ok: " + SESSION_ID);
+      }
       return;
     }
     log("session check for " + SESSION_ID + " returned an unexpected response; leaving it alone");
