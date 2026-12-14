@@ -78,24 +78,31 @@ Bind addresses and ports are configured via `.env` (Compose interpolation only).
 
 Each service joins only what it needs:
 
-| Service | `default` | `reconciliation` (internal) | `github-extra` |
+| Service | `kleidophoros` | `reconciliation` (internal) | `github-extra` |
 |---|---|---|---|
-| `opencode` | yes | yes | no |
-| `code-server` | yes | no | no |
-| `kleidophoros` | yes | no | yes |
+| `opencode` | yes | yes | yes |
+| `code-server` | yes | no | yes |
+| `kleidophoros` | yes | no | no |
 | `reconciler` | no | yes | no |
 | `github-extra` | no | no | yes |
 
-- `default` is the client network: OpenCode and code-server reach
-  Kleidophoros for both Git and MCP.
+- `kleidophoros` is the client network: OpenCode and code-server reach
+  Kleidophoros for both Git and MCP. Kleidophoros joins no other network.
 - `reconciliation` is `internal: true` and holds only OpenCode and the
   reconciler. The reconciler reaches `http://opencode:4096` and has no
   internet, Kleidophoros, code-server or MCP backend access. It gets no
   `host.docker.internal` mapping.
-- `github-extra` holds only Kleidophoros and the invitation backend. It is not
+- `github-extra` holds the optional invitation backend and the trusted clients
+  that use it directly. Kleidophoros is not a member: Kleidophoros and the
+  backend cannot resolve or reach each other, by name or by IP. It is not
   internal on purpose: the backend needs HTTPS egress to `api.github.com`.
-  The backend publishes no ports, so clients cannot reach it by DNS or IP;
-  Kleidophoros is the only entry point.
+  The backend publishes no ports.
+
+Docker networks are mutual: every member can reach every other member of the
+same network. Because OpenCode and code-server join both the client and the
+backend network, they reach both backends, and each backend reaches the
+clients. The bridge through the clients is bidirectional; the isolation is
+between the backends and around the reconciler.
 
 The host, the Docker daemon and anyone with admin access on it are trusted and
 outside this isolation model.
@@ -107,16 +114,17 @@ node --test dispatch/ test/
 ```
 
 `test/topology.sh` checks the boundaries on real containers: exact network
-membership, DNS and direct-IP reachability in both directions, published
-ports, reconciler egress, backend secret readability and startup, and the MCP
-`initialize`/`tools/list` surface through Kleidophoros. It needs a running
-stack and Docker on the host:
+membership, DNS and direct-IP reachability in both directions (including
+Kleidophoros against the github-extra backend), published ports, reconciler
+egress, backend secret readability and startup, Git through Kleidophoros and
+the direct MCP `initialize`/`tools/list` surface from both trusted clients. It
+needs a running stack and Docker on the host:
 
 ```sh
 docker compose up -d
-sh test/topology.sh                    # base topology; the disabled route must fail
+sh test/topology.sh                    # base topology; the direct backend URL must fail
 docker compose --profile github-extra up -d
-sh test/topology.sh                    # full backend isolation and MCP checks
+sh test/topology.sh                    # full backend isolation and direct MCP checks
 ```
 
 The `Topology` GitHub Actions workflow runs both phases on a runner with
@@ -172,8 +180,8 @@ upstream process; the token is sent to GitHub as
 configuration or the repository, and it is never printed by the wrapper.
 
 There is no separate inbound MCP token: openapi-to-mcp does not implement
-inbound authentication. Access control is Kleidophoros plus the network
-isolation described above.
+inbound authentication. Access control is the network isolation described
+above: only the trusted clients join the backend network.
 
 ### Enable
 
@@ -183,37 +191,44 @@ The service uses the `github-extra` Compose profile, so it is off by default:
 docker compose --profile github-extra up -d
 ```
 
-Add the Kleidophoros route to `config/mcp-auth.json` (as in the example) and
-recreate Kleidophoros:
-
-```json
-{
-  "github-extra": {
-    "url": "http://github-extra:3100/mcp"
-  }
-}
-```
-
-```sh
-docker compose up -d --force-recreate kleidophoros
-```
-
-Configure the client (for example OpenCode) with the local proxy URL:
+Configure the client (for example OpenCode) with the backend URL directly:
 
 ```json
 {
   "mcp": {
     "github-extra": {
       "type": "remote",
-      "url": "http://kleidophoros:8080/mcp/github-extra"
+      "url": "http://github-extra:3100/mcp"
     }
   }
 }
 ```
 
-Without the profile, the backend is not running and the route fails; the rest
-of the worker keeps working. Without the `mcp-auth.json` entry, the route does
-not exist at all.
+Kleidophoros is not on the `github-extra` network, so there is no
+`config/mcp-auth.json` route for this backend.
+
+Without the profile, the backend is not running and the direct URL fails; the
+rest of the worker keeps working.
+
+### Migration from the Kleidophoros route
+
+Earlier versions proxied the backend through Kleidophoros at
+`http://kleidophoros:8080/mcp/github-extra` and kept a `github-extra` entry in
+`config/mcp-auth.json`. That route cannot work anymore, and the Compose
+default network was renamed to `kleidophoros`. For an existing local
+configuration:
+
+1. Remove the `github-extra` entry from `config/mcp-auth.json`.
+2. Point the MCP client at the direct URL `http://github-extra:3100/mcp`.
+3. Apply the change:
+
+   ```sh
+   docker compose up -d
+   docker compose up -d --force-recreate kleidophoros
+   ```
+
+The old `<project>_default` network is unused afterwards; remove it with
+`docker network rm <project>_default` if it lingers.
 
 ### OpenAPI subset
 
