@@ -37,9 +37,10 @@ jobs:
           printf 'ci-dummy-token\n' > config/github-extra-token
           # File-backed Compose secrets keep the host ownership, and the
           # backend runs as node (UID 1000): the token must belong to it.
-          # Keep the token private; never make it world-readable.
-          sudo chown 1000:1000 config/github-extra-token
+          # Keep the token private; never make it world-readable. Set the mode
+          # before the chown: afterwards the runner no longer owns the file.
           chmod 600 config/git-auth.conf config/mcp-auth.json config/github-extra-token
+          sudo chown 1000:1000 config/github-extra-token
 
       - name: Validate the Compose file
         run: docker compose config --quiet
