@@ -1,5 +1,5 @@
 {
-  "name": "dispatch-supervisor",
+  "name": "supervisor",
   "trigger": {
     "type": "every",
     "every": "10 minutes"
