@@ -27,21 +27,40 @@ and the reconciler is the only writer.
 |---|---|
 | `reconcile.js` | One reconciliation pass (supports `--dry-run`). |
 | `reconcile.sh` | Loop: one pass, then sleep `RECONCILE_INTERVAL` (default 300s). |
-| `automation.json` | Payload for the GitHub work poller. |
+| `poller-github.automation.json` | GitHub work poller: turns activity into the queue. |
+| `runner.automation.json` | Drains the queue: one session per pending activity. |
+| `supervisor.automation.json` | Nudges stalled sessions and cleans orphan worktrees. |
+| `test/` | Deterministic regression tests (`node --test dispatch/test/`). |
+
+## Queue and delivery
+
+The poller queues one self-contained entry per activity: its own stamp, the
+event that caused it (identity and author) and an explicit dispatch intent.
+The runner never re-classifies a queued entry with the newer mutable `seen`
+cache - a newer bot event must not acknowledge older human work.
+
+The runner keeps a ledger (`$DISPATCH_STATE_DIR/runner.json`, by default
+`/home/node/.local/state/runner.json`) mapping `<poller>|<item>` to the last
+delivered stamp. Delivery is **at-least-once**: the stamp is committed only
+after the prompt was accepted, so a crash in between re-delivers that activity
+on the next pass (the API has no idempotency key). A missing ledger is a fresh
+start; a corrupt, unreadable or wrongly shaped one aborts the pass instead of
+being silently replaced.
 
 ## Updating a poller
 
-`automation.json` is a deployment artifact: regenerate it in the poller
-repository (`make payload`) and copy it here. The reconciler picks the change
-up on its next pass and reseeds the automation from its live state.
+The automation payloads are deployment artifacts: regenerate them in the
+poller repository (`make payload`) and copy them here. The reconciler picks
+the change up on its next pass and reseeds the automation from its live state.
 
 ## Test
 
 ```sh
-node --test dispatch/runner.test.js
+node --test dispatch/test/
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js --dry-run
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js
 ```
 
-The runner tests extract the runner from `runner.automation.json`, so they
-cover exactly what is deployed.
+The tests extract the automation code from the payloads, so they cover
+exactly what is deployed: the runner runs its exact shell command against a
+test double of the `opencode` CLI, and the poller runs with fake `tools`.

@@ -15,7 +15,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const HERE = __dirname;
+// The payload lives in the parent directory; the tests live here.
+const HERE = path.join(__dirname, "..");
 
 // Stub `opencode` CLI: logs each API call, then sleeps STUB_DELAY_MS so a
 // test can keep a pass inside the critical section, and answers with empty
@@ -92,6 +93,7 @@ function startRunner(box, delayMs, nodeArgs = []) {
       STUB_LOG: box.log,
       STUB_DELAY_MS: String(delayMs),
       RUNNER_LOCK_NAME: box.lockName,
+      DISPATCH_STATE_DIR: path.join(box.dir, "state"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
