@@ -313,3 +313,23 @@ test("a crash between the accepted prompt and the ledger commit re-delivers", (t
   assert.equal(prompts(retried)[0].payload.text, entry.text);
   assert.equal(JSON.parse(retried.ledgerText).processed[LEDGER_KEY], entry.stamp);
 });
+
+test("a stale finished ticket session is removed, a recent one is kept", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const stale = {
+    id: "ses_github_acme_demo_issue_7_abc12345",
+    title: "acme/demo#7: old work",
+    location: { directory: path.join(box.dir, "gone") },
+    time: { updated: Date.now() - 8 * 24 * 60 * 60 * 1000 }
+  };
+  const fresh = {
+    id: "ses_github_acme_demo_issue_8_def67890",
+    title: "acme/demo#8: recent work",
+    location: { directory: path.join(box.dir, "fresh") },
+    time: { updated: Date.now() }
+  };
+  const result = run(box, fixture(box, { sessions: [stale, fresh] }));
+  const deletes = result.calls.filter((call) => call.method === "delete").map((call) => call.endpoint);
+  assert.deepEqual(deletes, ["/api/session/" + stale.id]);
+});
