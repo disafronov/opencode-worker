@@ -5,7 +5,7 @@ Docker Compose deployment for an OpenCode worker environment.
 ## Services
 
 - `opencode` — OpenCode runtime (`ghcr.io/disafronov/opencode-runtime:2.1.1`)
-- `dispatch-reconciler` — keeps the dispatcher session and poller automations alive (see `dispatch/README.md`)
+- `reconciler` — keeps the dispatcher session and poller automations alive (see `dispatch/README.md`)
 - `code-server` — browser-based editor (`codercom/code-server:4.149.1`)
 - `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.2`)
 

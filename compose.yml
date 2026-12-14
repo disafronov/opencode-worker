@@ -42,7 +42,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  dispatch-reconciler:
+  reconciler:
     image: ghcr.io/disafronov/opencode-runtime:2.1.1
     restart: always
     init: true
