@@ -1,0 +1,67 @@
+---
+name: Topology
+
+"on":
+  pull_request:
+    branches:
+      - main
+      - rc
+  push:
+    branches:
+      - main
+      - rc
+
+jobs:
+  topology:
+    name: "Topology"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: topology-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Prepare local configuration
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .opencode.env
+          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .reconciler.env
+          printf 'PASSWORD=ci-code-server-password\n' > .code-server.env
+          : > config/git-auth.conf
+          printf '{}\n' > config/mcp-auth.json
+          printf 'ci-dummy-token\n' > config/github-extra-token
+          # File-backed Compose secrets keep the host ownership, and the
+          # backend runs as node (UID 1000): the token must belong to it.
+          # Keep the token private; never make it world-readable.
+          sudo chown 1000:1000 config/github-extra-token
+          chmod 600 config/git-auth.conf config/mcp-auth.json config/github-extra-token
+
+      - name: Validate the Compose file
+        run: docker compose config --quiet
+
+      - name: Start the base stack and check the disabled profile
+        run: |
+          set -euo pipefail
+          docker compose up -d --wait --wait-timeout 300
+          sh test/topology.sh
+
+      - name: Enable the github-extra route and profile
+        run: |
+          set -euo pipefail
+          printf '{"github-extra":{"url":"http://github-extra:3100/mcp"}}\n' > config/mcp-auth.json
+          docker compose up -d --force-recreate kleidophoros
+          docker compose --profile github-extra up -d --wait --wait-timeout 300
+          sh test/topology.sh
+
+      - name: Container logs
+        if: failure()
+        run: docker compose --profile github-extra logs --no-color
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile github-extra down -v --remove-orphans
