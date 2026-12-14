@@ -28,7 +28,7 @@ and the reconciler is the only writer.
 | `reconcile.js` | One reconciliation pass (supports `--dry-run`). |
 | `reconcile.sh` | Loop: one pass, then sleep `RECONCILE_INTERVAL` (default 300s). |
 | `poller-github.automation.json` | GitHub work poller: turns activity into the queue. |
-| `runner.automation.json` | Drains the queue: one session per pending activity. |
+| `runner.automation.json` | Drains the queue: one session per pending activity, in a worktree. |
 | `supervisor.automation.json` | Nudges stalled sessions and cleans orphan worktrees. |
 | `test/` | Deterministic regression tests (`node --test dispatch/test/`). |
 
@@ -52,6 +52,35 @@ being silently replaced.
 The automation payloads are deployment artifacts: regenerate them in the
 poller repository (`make payload`) and copy them here. The reconciler picks
 the change up on its next pass and reseeds the automation from its live state.
+
+## Worktree coordination
+
+The runner creates a worktree per queued item, and the supervisor removes
+worktrees that no session owns. Both run as shell automations in the same
+container, so they coordinate through a kernel-owned lock:
+
+- **Mutual exclusion.** `opencode-worktree-lock` is a Linux
+  abstract-namespace socket (a Node `net` server), held by the runner for the
+  whole pass and by the supervisor for the whole cleanup pass. `bind()` is
+  atomic, the kernel drops the name when the holder dies (even on SIGKILL),
+  and a live holder is never displaced for being old: there is no stale-lock
+  takeover and no lease to renew. A busy lock simply skips the other pass.
+- **Complete inventory.** `/api/session` is cursor-paginated (the newest 50
+  sessions by default), so cleanup pages through `cursor.next` to the end. A
+  failed or malformed page is not an empty inventory: cleanup is skipped.
+- **Revalidate and preserve.** Ownership is re-read right before a removal,
+  and a worktree is kept when it is dirty, has unpushed commits, or has live
+  processes inside it. Removal uses `git worktree remove` without `--force`,
+  so git itself refuses a worktree that changed after the check. Processes are
+  never killed.
+
+The scripts read their paths from the environment with production defaults:
+`DISPATCH_STATE_DIR` (`/home/node/.local/state`),
+`DISPATCH_WORKTREE_ROOT` (`/home/node/.local/share/opencode/worktree/dispatch`),
+`DISPATCH_WORKSPACE_ROOT` (`/srv`) and `DISPATCH_WORKTREE_ROOTS`
+(colon-separated managed cleanup roots). `RUNNER_LOCK_NAME` and
+`WORKTREE_LOCK_NAME` override the lock names. The tests use these overrides to
+run in a temporary sandbox with a fake `opencode` CLI.
 
 ## Test
 

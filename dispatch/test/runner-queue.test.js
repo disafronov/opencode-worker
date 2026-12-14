@@ -136,6 +136,7 @@ function run(box, payload, options) {
       FAKE_OPENCODE_FIXTURE: box.fixture,
       FAKE_OPENCODE_CALLS: box.calls,
       DISPATCH_STATE_DIR: box.state,
+      WORKTREE_LOCK_NAME: "runner-queue-test-" + path.basename(box.dir) + "-worktree",
       OPENCODE_SERVER: "http://runner.test"
     }, opts.env || {})
   });
