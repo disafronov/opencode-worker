@@ -11,12 +11,16 @@
 // state over as the bootstrap seed) and resumes a paused one. It never edits
 // an existing session, and it never crashes on a missing server: the caller
 // retries on the next interval.
+//
+// It talks plain HTTP to the OpenCode API (Basic auth with OPENCODE_PASSWORD),
+// so the container needs no OpenCode runtime - only node.
 "use strict";
 
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
+// Any user name works with Basic auth; the password is the server password.
+const AUTH = "Basic " + Buffer.from("opencode:" + (process.env.OPENCODE_PASSWORD || "")).toString("base64");
 const DISPATCH_DIR = process.env.DISPATCH_DIR || __dirname;
 const SESSION_ID = process.env.DISPATCHER_SESSION_ID || "ses_dispatcher";
 const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Dispatcher";
@@ -30,17 +34,24 @@ function log(message) {
   console.log(new Date().toISOString() + " " + message);
 }
 
-// Call one OpenCode HTTP API operation through the CLI. The CLI owns the
-// configured authorization, so this script never handles credentials.
-function api(method, path, payload) {
+// One OpenCode HTTP API call.
+async function api(method, path, payload) {
   if (DRY_RUN && method !== "get") {
     log("dry-run: " + method + " " + path + (payload === undefined ? "" : " " + JSON.stringify(payload).slice(0, 160)));
     return null;
   }
-  const args = ["--server", SERVER, "api", method, path];
-  if (payload !== undefined) args.push("--data", JSON.stringify(payload));
-  const out = execFileSync("opencode", args, { encoding: "utf8" });
-  return out ? JSON.parse(out) : null;
+  const headers = { authorization: AUTH };
+  if (payload !== undefined) headers["content-type"] = "application/json";
+  const response = await fetch(SERVER + path, {
+    method: method.toUpperCase(),
+    headers,
+    body: payload === undefined ? undefined : JSON.stringify(payload)
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error("HTTP " + response.status + " " + response.statusText + (text ? ": " + text.slice(0, 200) : ""));
+  }
+  return text ? JSON.parse(text) : null;
 }
 
 function isNotFound(err) {
@@ -48,9 +59,9 @@ function isNotFound(err) {
   return text.indexOf("404") !== -1 || text.indexOf("NotFound") !== -1;
 }
 
-function defaultModel() {
+async function defaultModel() {
   try {
-    const res = api("get", "/api/model/default");
+    const res = await api("get", "/api/model/default");
     const data = res && res.data;
     return data ? { id: data.id || data.modelID, providerID: data.providerID } : null;
   } catch (err) {
@@ -59,31 +70,26 @@ function defaultModel() {
   }
 }
 
-// The dispatcher session is also the operations console: it receives errors
-// and investigates them, so it runs on the deployment default model - one
-// model knob for every started session and the console, resolved from config.
-
-
-// The dispatcher session is the anchor every poller automation sends to.
-function ensureSession() {
+// The dispatcher session is the anchor every poller automation sends to. It is
+// also the operations console: it receives errors and investigates them, so it
+// runs on the deployment default model - one model knob, resolved from config.
+async function ensureSession() {
   try {
-    const res = api("get", "/api/session/" + SESSION_ID);
+    const res = await api("get", "/api/session/" + SESSION_ID);
     const session = res && res.data;
     if (session && session.id === SESSION_ID) {
-      // Converge the agent and the model: the session must be the configured
-      // agent on the title model even when it already exists (the config is
-      // the single knob).
+      // Converge the agent and the model: the config is the single knob.
       let ok = true;
       if (session.agent !== SESSION_AGENT) {
         log("session agent differs; setting " + SESSION_AGENT);
-        api("post", "/api/session/" + SESSION_ID + "/agent", { agent: SESSION_AGENT });
+        await api("post", "/api/session/" + SESSION_ID + "/agent", { agent: SESSION_AGENT });
         ok = false;
       }
-      const desired = defaultModel();
+      const desired = await defaultModel();
       const current = session.model;
       if (desired && (!current || current.id !== desired.id || current.providerID !== desired.providerID)) {
         log("session model differs; setting " + desired.providerID + "/" + desired.id);
-        api("post", "/api/session/" + SESSION_ID + "/model", { model: desired });
+        await api("post", "/api/session/" + SESSION_ID + "/model", { model: desired });
         ok = false;
       }
       if (ok) log("session ok: " + SESSION_ID);
@@ -101,11 +107,11 @@ function ensureSession() {
   const body = {
     id: SESSION_ID,
     title: SESSION_TITLE,
-    model: defaultModel(),
+    model: await defaultModel(),
     location: { directory: SESSION_DIRECTORY }
   };
   if (SESSION_AGENT) body.agent = SESSION_AGENT;
-  api("post", "/api/session", body);
+  await api("post", "/api/session", body);
 }
 
 // Compare the parts of an action that define its behavior; the seed in
@@ -124,7 +130,7 @@ function payloadFiles() {
     .sort();
 }
 
-function ensureAutomation(file) {
+async function ensureAutomation(file) {
   const desired = JSON.parse(fs.readFileSync(DISPATCH_DIR + "/" + file, "utf8"));
   desired.sessionID = SESSION_ID;
   if (desired.name === "poller-github" && desired.action.type === "code") {
@@ -135,11 +141,12 @@ function ensureAutomation(file) {
     }
   }
 
-  const list = (api("get", "/api/experimental/automation") || {}).data || [];
-  const same = list.filter((entry) => entry.name === desired.name);
+  const list = (await api("get", "/api/experimental/automation")) || {};
+  const automations = list.data || [];
+  const same = automations.filter((entry) => entry.name === desired.name);
   if (same.length === 0) {
     log(file + ": automation missing; creating " + desired.name);
-    api("post", "/api/experimental/automation", desired);
+    await api("post", "/api/experimental/automation", desired);
     return;
   }
 
@@ -152,7 +159,7 @@ function ensureAutomation(file) {
   for (const extra of same) {
     if (extra.id === keep.id) continue;
     log(file + ": duplicate automation " + extra.id + "; deleting");
-    api("delete", "/api/experimental/automation/" + extra.id);
+    await api("delete", "/api/experimental/automation/" + extra.id);
   }
 
   const sameTrigger = JSON.stringify(keep.trigger) === JSON.stringify(desired.trigger);
@@ -168,15 +175,15 @@ function ensureAutomation(file) {
     });
     // Create the replacement first: when the API rejects it, the working
     // automation must survive (a delete-first order emptied the project once).
-    const created = api("post", "/api/experimental/automation", seeded);
+    const created = await api("post", "/api/experimental/automation", seeded);
     if (!created) throw new Error("replacement was not created; keeping " + keep.id);
-    api("delete", "/api/experimental/automation/" + keep.id);
+    await api("delete", "/api/experimental/automation/" + keep.id);
     return;
   }
 
   if (keep.status !== "active") {
     log(file + ": automation " + keep.id + " is " + keep.status + "; resuming");
-    api("post", "/api/experimental/automation/" + keep.id + "/resume");
+    await api("post", "/api/experimental/automation/" + keep.id + "/resume");
     return;
   }
 
@@ -188,20 +195,22 @@ function ensureAutomation(file) {
 // The automations stay anchored to the same session id, so they survive it.
 const REBUILD_SESSION = process.argv.includes("--rebuild-session");
 
-try {
+async function main() {
   if (REBUILD_SESSION) {
     try {
-      api("delete", "/api/session/" + SESSION_ID);
+      await api("delete", "/api/session/" + SESSION_ID);
       log("session deleted for rebuild: " + SESSION_ID);
     } catch (err) {
       console.error("session delete failed (continuing): " + (err.message || err));
     }
-    ensureSession();
+    await ensureSession();
     return;
   }
-  ensureSession();
-  for (const file of payloadFiles()) ensureAutomation(file);
-} catch (err) {
+  await ensureSession();
+  for (const file of payloadFiles()) await ensureAutomation(file);
+}
+
+main().catch((err) => {
   // A missing server or a transient API error must not stop the loop.
   console.error("reconcile failed: " + (err && err.message ? err.message : err));
-}
+});

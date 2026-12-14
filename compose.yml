@@ -51,7 +51,9 @@ services:
       - "host.docker.internal:host-gateway"
 
   reconciler:
-    image: ghcr.io/disafronov/opencode-runtime:2.1.1
+    # No OpenCode runtime: the reconciler talks plain HTTP to the API.
+    image: node:24-alpine
+    user: node
     restart: always
     init: true
     read_only: true

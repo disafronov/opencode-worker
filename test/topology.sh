@@ -228,8 +228,11 @@ expect_ok "code-server publishes its port" test -n "$(compose port code-server 8
 
 # --- reconciler: OpenCode API only -----------------------------------------
 
+# The reconciler has no OpenCode runtime: probe the API with node fetch and
+# Basic auth, exactly like reconciler.js does.
+API_PROBE='fetch("http://opencode:4096/api/session", { headers: { authorization: "Basic " + Buffer.from("probe:" + (process.env.OPENCODE_PASSWORD || "")).toString("base64") } }).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'
 tries=0
-until compose exec -T reconciler opencode --server http://opencode:4096 api get /api/session >/dev/null 2>&1; do
+until compose exec -T reconciler node -e "$API_PROBE" >/dev/null 2>&1; do
 	tries=$((tries + 1))
 	if [ "$tries" -ge 30 ]; then break; fi
 	sleep 2
