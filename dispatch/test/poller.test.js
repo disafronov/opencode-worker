@@ -398,3 +398,29 @@ test("the notification window rotates past persistent unread noise", async () =>
   assert.equal(second.state.pending.length, 1);
   assert.equal(second.state.pending[0].key, "o/r#50");
 });
+
+test("notification-only pending work survives until the runner delivers it", async () => {
+  // The search does not see the item yet (index lag, or it matches none of
+  // the polled queries): only the notification queued it.
+  const fixture = {
+    assigned: [],
+    notifications: [[
+      { id: "90", unread: true, reason: "assign", updated_at: "2026-12-11T10:05:00Z", subject: { title: "item 60", type: "Issue", url: "https://api.github.com/repos/o/r/issues/60" } }
+    ]],
+    items: {
+      60: { number: 60, title: "item 60", html_url: "https://github.com/o/r/issues/60", updated_at: "2026-12-11T10:05:00Z", comments: 0, user: { login: "human" } }
+    },
+    dismiss: []
+  };
+  const first = await poll(fixture, null);
+  assert.equal(first.state.pending.length, 1);
+  assert.ok(first.state.notifications.ack["90"]);
+  // The next poll acknowledges the thread; the search still does not see the
+  // item, but the queued work must not be pruned before delivery.
+  const second = await poll(fixture, first.state);
+  assert.equal(second.state.notifications.ack["90"], undefined);
+  assert.equal(second.state.pending.length, 1);
+  // Even when the thread is no longer listed at all.
+  const third = await poll({ ...fixture, notifications: [] }, second.state);
+  assert.equal(third.state.pending.length, 1);
+});

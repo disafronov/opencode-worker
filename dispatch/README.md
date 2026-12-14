@@ -59,7 +59,10 @@ newer activity in that thread. Failed invitation acceptances back off across
 runs (capped, never abandoned), and the notification window rotates so
 persistent unread noise cannot starve later threads. Tool results are
 validated: the unwrapped payload and the raw MCP result are both understood,
-and an `isError` envelope is an error, never an empty list or a success.
+and an `isError` envelope is an error, never an empty list or a success. Work
+queued from a notification alone stays in the queue for a bounded time (7 days)
+even after the thread was marked read and while the search does not see the
+item yet, so the runner can still deliver it.
 
 The runner keeps a ledger (`$DISPATCH_STATE_DIR/runner.json`, by default
 `/home/node/.local/state/runner.json`) mapping `<poller>|<item>` to the last
