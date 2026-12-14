@@ -34,7 +34,7 @@ jobs:
           printf 'PASSWORD=ci-code-server-password\n' > .code-server.env
           # Kleidophoros refuses to start without at least one Git upstream;
           # an explicitly anonymous one needs no credentials.
-          printf 'git.example.org "";\n' > config/git-auth.conf
+          printf 'github.com "";\n' > config/git-auth.conf
           # It also requires one MCP upstream. The public GitHub MCP route is
           # never called in this phase; the github-extra route is absent.
           printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
