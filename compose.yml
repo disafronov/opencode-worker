@@ -35,13 +35,13 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
 
-    # A trusted client: it reaches Kleidophoros (Git and MCP) on the default
-    # network, the reconciler target on the reconciliation network, and the
-    # github-extra MCP directly (that backend stays isolated from the rest).
+    # A trusted client: it reaches Kleidophoros (Git and MCP) on the
+    # kleidophoros network, the github-extra MCP directly on the github-extra
+    # network, and the reconciler target on the reconciliation network.
     networks:
-      - default
-      - reconciliation
+      - kleidophoros
       - github-extra
+      - reconciliation
 
     depends_on:
       kleidophoros:
@@ -86,7 +86,7 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
 
-    # No default network: no internet, no Kleidophoros, no code-server, no
+    # No client network: no internet, no Kleidophoros, no code-server, no
     # MCP backend. Only the OpenCode API on the internal reconciliation
     # network.
     networks:
@@ -120,7 +120,7 @@ services:
     # A trusted client with full Kleidophoros access (Git and MCP) and direct
     # access to the github-extra MCP backend.
     networks:
-      - default
+      - kleidophoros
       - github-extra
 
     depends_on:
@@ -145,15 +145,15 @@ services:
       - /run
       - /var/cache/nginx
 
-    # Multi-homed by design: clients reach it on the default network and each
-    # privileged MCP backend reaches it on its own dedicated backend network.
+    # Clients reach it on the kleidophoros network only: it shares no network
+    # with the privileged MCP backend.
     networks:
-      - default
-      - github-extra
+      - kleidophoros
 
   # Optional GitHub invitation backend. It exposes only the two operations
-  # described by github-extra/openapi.json and is reachable only from
-  # Kleidophoros. Start it with: docker compose --profile github-extra up -d
+  # described by github-extra/openapi.json and is reachable only from the
+  # trusted clients (opencode, code-server) on its own network.
+  # Start it with: docker compose --profile github-extra up -d
   github-extra:
     image: evilfreelancer/openapi-to-mcp:0.1.7@sha256:5ab31fd9c603e73f30cc4c621326a47f4073cca802cd0822ef63100dbd7b4c85
     profiles:
@@ -211,8 +211,9 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev
 
-    # No default network and no published ports: only Kleidophoros can reach
-    # it, while the backend keeps HTTPS egress to api.github.com.
+    # No client network and no published ports: only the trusted clients
+    # reach it directly, while the backend keeps HTTPS egress to
+    # api.github.com.
     networks:
       - github-extra
 
@@ -231,12 +232,12 @@ volumes:
   opencode-home:
 
 networks:
-  # Trusted clients and Kleidophoros.
-  default: {}
+  # Trusted client network: OpenCode, code-server and Kleidophoros.
+  kleidophoros: {}
   # Internal network: only opencode and reconciler, no egress.
   reconciliation:
     internal: true
-  # Dedicated privileged backend network: only Kleidophoros and one MCP
-  # backend. Not internal, because the backend needs HTTPS egress to
-  # api.github.com.
+  # Privileged backend network: the github-extra MCP backend and the trusted
+  # clients that use it directly. Kleidophoros is not a member. Not internal,
+  # because the backend needs HTTPS egress to api.github.com.
   github-extra: {}

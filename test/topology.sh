@@ -4,7 +4,7 @@
 # Requires a running stack (docker compose up -d) and Docker on the host. With
 # the optional github-extra profile (docker compose --profile github-extra up
 # -d) the backend checks run; without it the script checks the base topology
-# and that the disabled MCP route fails:
+# and that the direct backend URL fails:
 #
 #   sh test/topology.sh
 #
@@ -69,9 +69,12 @@ node_probe() {
 	compose exec -T "$1" node -e "$2"
 }
 
-# bash_probe SERVICE CODE: run a bash script inside a service.
+# bash_probe SERVICE CODE ARG...: run a bash script inside a service.
 bash_probe() {
-	compose exec -T "$1" bash -c "$2"
+	service=$1
+	code=$2
+	shift 2
+	compose exec -T "$service" bash -c "$code" bash "$@"
 }
 
 # dns_probe SERVICE HOST: 0 if the name resolves, 3 if it does not.
@@ -102,7 +105,7 @@ bash_tcp_probe() {
 # dns_service SERVICE HOST: use a DNS tool the service actually has.
 dns_service() {
 	case $1 in
-		code-server) bash_dns_probe "$@" ;;
+		code-server|kleidophoros) bash_dns_probe "$@" ;;
 		*) dns_probe "$@" ;;
 	esac
 }
@@ -110,8 +113,29 @@ dns_service() {
 # tcp_service SERVICE HOST PORT: use a TCP tool the service actually has.
 tcp_service() {
 	case $1 in
-		code-server) bash_tcp_probe "$@" ;;
+		code-server|kleidophoros) bash_tcp_probe "$@" ;;
 		*) tcp_probe "$@" ;;
+	esac
+}
+
+# copy_mcp_probe SERVICE: copy the dependency-free MCP client into a service.
+copy_mcp_probe() {
+	compose exec -T "$1" sh -c 'cat > /tmp/mcp-probe.js' < test/mcp-probe.js
+}
+
+# mcp_probe SERVICE URL EXPECTED_TOOL...: run the MCP client inside a service.
+mcp_probe() {
+	service=$1
+	url=$2
+	shift 2
+	case $service in
+		code-server)
+			# The image ships Node inside the code-server tree, not in PATH.
+			bash_probe "$service" 'probe=$1; shift; if command -v node >/dev/null 2>&1; then exec node "$probe" "$@"; fi; exec /usr/lib/code-server/lib/node "$probe" "$@"' /tmp/mcp-probe.js "$url" "$@"
+			;;
+		*)
+			compose exec -T "$service" node /tmp/mcp-probe.js "$url" "$@"
+			;;
 	esac
 }
 
@@ -195,9 +219,9 @@ if [ -n "$backend_all" ] && [ -z "$backend_running" ]; then
 	fail "github-extra exists but is not running (startup failed?)"
 fi
 
-expect_networks "opencode joins default, reconciliation and github-extra" opencode "default github-extra reconciliation "
-expect_networks "code-server joins default and github-extra" code-server "default github-extra "
-expect_networks "kleidophoros joins default and github-extra" kleidophoros "default github-extra "
+expect_networks "opencode joins kleidophoros, github-extra and reconciliation" opencode "github-extra kleidophoros reconciliation "
+expect_networks "code-server joins kleidophoros and github-extra" code-server "github-extra kleidophoros "
+expect_networks "kleidophoros joins kleidophoros only" kleidophoros "kleidophoros "
 expect_networks "reconciler joins reconciliation only" reconciler "reconciliation "
 expect_ok "opencode publishes its port" test -n "$(compose port opencode 4096 2>/dev/null)"
 expect_ok "code-server publishes its port" test -n "$(compose port code-server 8080 2>/dev/null)"
@@ -232,15 +256,33 @@ fi
 # --- clients reach Kleidophoros, not the backend ---------------------------
 
 expect_reachable "opencode reaches Kleidophoros" tcp_service opencode kleidophoros 8080
-kleidophoros_default_ip=$(ip_on_network kleidophoros default)
-if [ -n "$kleidophoros_default_ip" ]; then
-	expect_reachable "opencode reaches Kleidophoros by IP" tcp_service opencode "$kleidophoros_default_ip" 8080
-else
-	fail "opencode reaches Kleidophoros by IP (no default-network address)"
-fi
 expect_reachable "code-server reaches Kleidophoros" tcp_service code-server kleidophoros 8080
+kleidophoros_ip=$(ip_on_network kleidophoros kleidophoros)
+if [ -n "$kleidophoros_ip" ]; then
+	expect_reachable "opencode reaches Kleidophoros by IP" tcp_service opencode "$kleidophoros_ip" 8080
+	expect_reachable "code-server reaches Kleidophoros by IP" tcp_service code-server "$kleidophoros_ip" 8080
+else
+	fail "clients reach Kleidophoros by IP (no kleidophoros-network address)"
+fi
 expect_reachable "opencode resolves host.docker.internal" dns_service opencode host.docker.internal
 expect_blocked "code-server has no host.docker.internal mapping" dns_service code-server host.docker.internal
+
+# --- Kleidophoros keeps serving Git and the other MCP routes ---------------
+
+# Git Smart HTTP through the proxy. This needs a github.com Git upstream, so
+# it only runs when one is configured (the topology CI uses an anonymous one).
+if compose exec -T kleidophoros sh -c 'grep -qE "^[[:space:]]*github[.]com[[:space:]]" /run/secrets/git-auth' 2>/dev/null; then
+	expect_ok "opencode fetches Git through Kleidophoros" \
+		compose exec -T opencode git ls-remote http://kleidophoros:8080/git/github.com/octocat/Hello-World.git HEAD
+else
+	skip "Git through Kleidophoros: github.com is not a configured Git upstream"
+fi
+
+# The github MCP route must survive: the generated Kleidophoros config still
+# contains it. A functional initialize is not asserted because the CI upstream
+# token is a dummy and the upstream would reject it.
+expect_ok "the github MCP route through Kleidophoros still exists" \
+	compose exec -T kleidophoros sh -c 'grep -q "/mcp/github" /run/default.conf'
 
 # --- optional backend -----------------------------------------------------
 
@@ -267,31 +309,41 @@ if [ -n "$backend_running" ]; then
 	expect_blocked "reconciler does not resolve github-extra" dns_service reconciler github-extra
 	expect_blocked_ips "reconciler cannot reach the backend by IP" reconciler github-extra
 
-	# The backend reaches Kleidophoros and GitHub, nothing else.
-	expect_reachable "github-extra resolves Kleidophoros" dns_service github-extra kleidophoros
-	expect_reachable "github-extra reaches Kleidophoros" tcp_service github-extra kleidophoros 8080
+	# Kleidophoros and the backend share no network: neither resolves nor
+	# reaches the other, by name or by IP.
+	expect_blocked "kleidophoros does not resolve github-extra" dns_service kleidophoros github-extra
+	expect_blocked_ips "kleidophoros cannot reach the backend by IP" kleidophoros github-extra
+	expect_blocked "github-extra does not resolve Kleidophoros" dns_service github-extra kleidophoros
+	expect_blocked_ips "github-extra cannot reach Kleidophoros by IP" github-extra kleidophoros
+
+	# The backend keeps HTTPS egress and shares its network with the trusted
+	# clients: Docker networks are mutual, so the clients reach it and it
+	# reaches them. Only Kleidophoros and the reconciler are out of reach.
 	expect_reachable "github-extra has HTTPS egress to api.github.com" \
 		fetch_probe github-extra https://api.github.com
-	# The backend shares its network with the trusted clients (Docker networks
-	# are mutual), but not with the reconciler.
 	expect_reachable "github-extra resolves opencode" dns_service github-extra opencode
+	expect_reachable "github-extra reaches opencode" tcp_service github-extra opencode 4096
 	expect_reachable "github-extra resolves code-server" dns_service github-extra code-server
+	expect_reachable "github-extra reaches code-server" tcp_service github-extra code-server 8080
 	expect_blocked "github-extra does not resolve reconciler" dns_service github-extra reconciler
 
-	# End to end: MCP initialize and tools/list through Kleidophoros.
-	if ! compose exec -T opencode sh -c 'cat > /tmp/mcp-probe.js' < test/mcp-probe.js; then
-		fail "MCP probe: cannot copy the probe into the opencode container"
-	elif compose exec -T opencode node /tmp/mcp-probe.js http://kleidophoros:8080/mcp/github-extra \
-		github_user_repository_invitations \
-		github_user_repository_invitations_invitation_id; then
-		pass "MCP initialize and tools/list through Kleidophoros expose exactly the two invitation tools"
-	else
-		fail "MCP initialize and tools/list through Kleidophoros expose exactly the two invitation tools"
-	fi
+	# End to end: direct MCP initialize and tools/list from both trusted
+	# clients, without the Kleidophoros hop.
+	for client in opencode code-server; do
+		if ! copy_mcp_probe "$client"; then
+			fail "MCP probe: cannot copy the probe into $client"
+		elif mcp_probe "$client" http://github-extra:3100/mcp \
+			github_user_repository_invitations \
+			github_user_repository_invitations_invitation_id; then
+			pass "MCP initialize and tools/list from $client expose exactly the two invitation tools"
+		else
+			fail "MCP initialize and tools/list from $client expose exactly the two invitation tools"
+		fi
+	done
 else
 	skip "github-extra is not running: backend isolation checks need --profile github-extra"
-	expect_blocked "the github-extra route fails while the profile is disabled" \
-		node_probe opencode "fetch('http://kleidophoros:8080/mcp/github-extra',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'topology',version:'0'}}})}).then((r)=>process.exit(r.ok?0:3)).catch(()=>process.exit(3))"
+	expect_blocked "the direct github-extra MCP URL fails while the profile is disabled" \
+		node_probe opencode "fetch('http://github-extra:3100/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'topology',version:'0'}}})}).then(()=>process.exit(0)).catch(()=>process.exit(3))"
 fi
 
 if [ "$failed" -ne 0 ]; then
