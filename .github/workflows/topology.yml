@@ -35,7 +35,9 @@ jobs:
           # Kleidophoros refuses to start without at least one Git upstream;
           # an explicitly anonymous one needs no credentials.
           printf 'git.example.org "";\n' > config/git-auth.conf
-          printf '{}\n' > config/mcp-auth.json
+          # It also requires one MCP upstream. The public GitHub MCP route is
+          # never called in this phase; the github-extra route is absent.
+          printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
           printf 'ci-dummy-token\n' > config/github-extra-token
           # File-backed Compose secrets keep the host ownership, and the
           # backend runs as node (UID 1000): the token must belong to it.
@@ -65,7 +67,13 @@ jobs:
 
       - name: Container logs
         if: failure()
-        run: docker compose --profile github-extra logs --no-color
+        run: |
+          docker compose --profile github-extra ps -a
+          docker compose --profile github-extra logs --no-color
+          for container in $(docker compose --profile github-extra ps -a -q); do
+            docker inspect -f '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container"
+            docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}health exit {{.ExitCode}}: {{.Output}}{{end}}{{end}}' "$container"
+          done
 
       - name: Tear down
         if: always()
