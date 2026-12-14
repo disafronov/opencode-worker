@@ -1,35 +1,45 @@
 # Integration dispatch
 
-Desired-state bundle for the integration worker: one dispatcher session and
-one OpenCode automation per integration service (GitHub now, GitLab later).
-Every poller feeds the same dispatcher, which fans work out into full sessions
-through `fanout.js`.
+Desired-state bundle for the integration worker: one dispatcher session and three
+native OpenCode automations, managed externally through the OpenCode CLI/API.
+No dispatcher plugin is required.
 
-The `reconciler` compose service runs `reconciler.sh` in a loop. Each
-pass:
+## Control loops
 
-1. Ensures the dispatcher session (`ses_integration_dispatcher`, agent
-   `supervise`) exists. An existing session is never modified.
-2. For every `*.automation.json` payload in this directory:
-   - creates the automation when it is missing;
+| Component | Interval | Purpose |
+|---|---|---|
+| Reconciler | 60 seconds in Compose (300 seconds script fallback) | Converges the dispatcher session and automation definitions. |
+| GitHub poller | 5 minutes | Detects GitHub activity and queues work. |
+| Runner | 1 minute | Delivers queued work, provisions worktrees and performs cleanup. |
+| Nudger | 10 minutes | Nudges recently stopped ticket sessions without a detected result or conclusion. |
+
+The reconciler runs in a separate Compose service. The other three loops use
+native OpenCode automations.
+
+Each reconciliation pass:
+
+1. Ensures the dispatcher session (`ses_dispatcher` by default, agent `build`)
+   exists and converges its agent and model to the configured values.
+2. For each automation payload:
+   - creates it when missing;
    - deletes duplicates with the same name;
-   - replaces it when its code or anchor session changed, carrying the live
-     state over as the bootstrap seed (so already handled items are not
-     processed again);
-   - resumes it when it was paused.
+   - replaces it when its action, trigger or anchor session differs, creating
+     the replacement before deleting the old automation and carrying live
+     state (or the existing bootstrap seed) forward;
+   - resumes it when not active.
 
-Sessions and automations are server state: this bundle is the source of truth
-and the reconciler is the only writer.
+The bundle defines the desired automations; the reconciler does not prune
+automations whose payload files have been removed.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
-| `reconciler.sh` | Loop: one pass, then sleep `RECONCILE_INTERVAL` (default 300s). |
-| `poller-github.automation.json` | GitHub work poller: turns activity into the queue. |
-| `runner.automation.json` | Drains the queue: one session per pending activity, in a worktree. |
-| `supervisor.automation.json` | Nudges stalled sessions and cleans orphan worktrees. |
+| `reconciler.sh` | Loop: one pass, then sleep. |
+| `poller-github.automation.json` | GitHub work poller. |
+| `runner.automation.json` | Queue delivery, session and worktree lifecycle. |
+| `nudger.automation.json` | Detects and nudges potentially unfinished sessions. |
 | `test/` | Deterministic regression tests (`node --test dispatch/test/`). |
 
 ## Queue and delivery
@@ -53,34 +63,25 @@ The automation payloads are deployment artifacts: regenerate them in the
 poller repository (`make payload`) and copy them here. The reconciler picks
 the change up on its next pass and reseeds the automation from its live state.
 
-## Worktree coordination
+## Session and worktree lifecycle
 
-The runner creates a worktree per queued item, and the supervisor removes
-worktrees that no session owns. Both run as shell automations in the same
-container, so they coordinate through a kernel-owned lock:
+The runner owns both provisioning and cleanup. It uses Linux abstract-namespace
+socket locks to serialize passes and coordinate worktree operations. The kernel
+releases the locks when the holder exits; there is no stale-lock takeover.
 
-- **Mutual exclusion.** `opencode-worktree-lock` is a Linux
-  abstract-namespace socket (a Node `net` server), held by the runner for the
-  whole pass and by the supervisor for the whole cleanup pass. `bind()` is
-  atomic, the kernel drops the name when the holder dies (even on SIGKILL),
-  and a live holder is never displaced for being old: there is no stale-lock
-  takeover and no lease to renew. A busy lock simply skips the other pass.
-- **Complete inventory.** `/api/session` is cursor-paginated (the newest 50
-  sessions by default), so cleanup pages through `cursor.next` to the end. A
-  failed or malformed page is not an empty inventory: cleanup is skipped.
-- **Revalidate and preserve.** Ownership is re-read right before a removal,
-  and a worktree is kept when it is dirty, has unpushed commits, or has live
-  processes inside it. Removal uses `git worktree remove` without `--force`,
-  so git itself refuses a worktree that changed after the check. Processes are
-  never killed.
+At the start of a pass, the runner lists sessions, cleans orphan worktrees
+under its managed roots and removes inactive dispatcher-owned ticket sessions
+older than seven days. The current cleanup implementation uses the returned
+session listing without cursor pagination, kills processes whose working
+directory is inside an orphan worktree, retains dirty worktrees and force-removes
+clean ones. This is not a guarantee that unpushed commits or live processes
+are preserved.
 
-The scripts read their paths from the environment with production defaults:
-`DISPATCH_STATE_DIR` (`/home/node/.local/state`),
-`DISPATCH_WORKTREE_ROOT` (`/home/node/.local/share/opencode/worktree/dispatch`),
-`DISPATCH_WORKSPACE_ROOT` (`/srv`) and `DISPATCH_WORKTREE_ROOTS`
-(colon-separated managed cleanup roots). `RUNNER_LOCK_NAME` and
-`WORKTREE_LOCK_NAME` override the lock names. The tests use these overrides to
-run in a temporary sandbox with a fake `opencode` CLI.
+The nudger does not clean worktrees. It considers recently stopped ticket
+sessions (within two hours), checks recent messages for evidence of work or an
+explicit conclusion, and sends at most three nudges per pass. Its ledger
+records sessions already nudged. These checks are heuristic, not proof of
+completion.
 
 The reconciler talks to the server through the `opencode` CLI, so it also
 needs the OpenCode server password when the server enables auth: the CLI reads
