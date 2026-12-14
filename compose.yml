@@ -163,12 +163,19 @@ services:
 
     # The upstream server takes the GitHub token from its environment, so a
     # minimal wrapper copies it from the Docker secret. It never appears in
-    # the Compose configuration or in `docker inspect`.
+    # the Compose configuration or in `docker inspect`. A file-backed Compose
+    # secret keeps the host file ownership, so a 0600 file owned by another
+    # UID is unreadable for the node user; fail with the fix instead of
+    # crashing later on an empty token.
     command:
       - /bin/sh
       - -c
       - |
         set -eu
+        if [ ! -s /run/secrets/github-extra-token ]; then
+          echo "github-extra-token is empty or not readable by uid $$(id -u); chown it to the container user and keep it 0600" >&2
+          exit 1
+        fi
         MCP_API_BEARER_TOKEN="$$(cat /run/secrets/github-extra-token)"
         export MCP_API_BEARER_TOKEN
         exec node dist/index.js

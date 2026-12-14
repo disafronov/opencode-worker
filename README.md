@@ -141,19 +141,29 @@ header override.
 
 ### Credentials
 
-The backend needs a **classic** GitHub PAT with only the `repo:invite` scope.
-It is a Docker secret, never a Compose value or a client setting:
+The backend needs a **classic** GitHub PAT with the `repo` scope (GitHub's
+invitation endpoints are covered by it). Add `workflow` only if the same token
+is also used for repository automation; a token with only `repo:invite` is not
+required. It is a Docker secret, never a Compose value or a client setting:
 
 ```sh
 cp config/github-extra-token.example config/github-extra-token
+sudo chown 1000:1000 config/github-extra-token
 chmod 600 config/github-extra-token
 # put the PAT into config/github-extra-token
 ```
 
+A file-backed Compose secret keeps the host file ownership and mode, and the
+backend runs as the `node` user (UID 1000 in the image). If the file belongs to
+another UID, the container cannot read it; the startup wrapper then exits with
+an explicit error instead of running without a token. Do not make the token
+world-readable to work around that: `chown` it to the container user and keep
+`0600` (the topology check verifies readability).
+
 The container wrapper copies the secret into `MCP_API_BEARER_TOKEN` for the
 upstream process; the token is sent to GitHub as
 `Authorization: Bearer <token>`. It is not stored in the workspace, the client
-configuration or the repository.
+configuration or the repository, and it is never printed by the wrapper.
 
 There is no separate inbound MCP token: openapi-to-mcp does not implement
 inbound authentication. Access control is Kleidophoros plus the network
