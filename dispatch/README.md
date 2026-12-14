@@ -82,6 +82,12 @@ The scripts read their paths from the environment with production defaults:
 `WORKTREE_LOCK_NAME` override the lock names. The tests use these overrides to
 run in a temporary sandbox with a fake `opencode` CLI.
 
+The reconciler talks to the server through the `opencode` CLI, so it also
+needs the OpenCode server password when the server enables auth: the CLI reads
+`OPENCODE_PASSWORD` (with `OPENCODE_SERVER_PASSWORD` as a fallback). In Compose
+that single value lives in `.reconciler.env`; the reconciler receives no other
+credential.
+
 ## Test
 
 ```sh

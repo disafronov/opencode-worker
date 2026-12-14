@@ -6,6 +6,7 @@ node_modules/
 __pycache__/
 /config/*
 !/config/git-auth.conf.example
+!/config/github-extra-token.example
 !/config/mcp-auth.json.example
 !/config/opencode/
 /config/opencode/**

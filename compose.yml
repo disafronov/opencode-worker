@@ -35,6 +35,12 @@ services:
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
 
+    # A trusted client: it reaches Kleidophoros (Git and MCP) on the default
+    # network and the reconciler target on the reconciliation network.
+    networks:
+      - default
+      - reconciliation
+
     depends_on:
       kleidophoros:
         condition: service_healthy
@@ -54,8 +60,12 @@ services:
 
     entrypoint: ["/bin/sh", "/dispatch/reconciler.sh"]
 
+    # Only the OpenCode connection and its server password: the reconciler
+    # must not receive provider keys, MCP credentials or any other secret
+    # from .opencode.env. .reconciler.env holds OPENCODE_PASSWORD, which has
+    # to match the OpenCode server password.
     env_file:
-      - .opencode.env
+      - .reconciler.env
 
     environment:
       OPENCODE_SERVER: http://opencode:4096
@@ -71,6 +81,12 @@ services:
 
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
+
+    # No default network: no internet, no Kleidophoros, no code-server, no
+    # MCP backend. Only the OpenCode API on the internal reconciliation
+    # network.
+    networks:
+      - reconciliation
 
     depends_on:
       - opencode
@@ -97,6 +113,10 @@ services:
           subpath: gitconfig
           nocopy: true
 
+    # A trusted client with full Kleidophoros access (Git and MCP).
+    networks:
+      - default
+
     depends_on:
       kleidophoros:
         condition: service_healthy
@@ -119,14 +139,98 @@ services:
       - /run
       - /var/cache/nginx
 
+    # Multi-homed by design: clients reach it on the default network and each
+    # privileged MCP backend reaches it on its own dedicated backend network.
+    networks:
+      - default
+      - github-extra
+
+  # Optional GitHub invitation backend. It exposes only the two operations
+  # described by github-extra/openapi.json and is reachable only from
+  # Kleidophoros. Start it with: docker compose --profile github-extra up -d
+  github-extra:
+    image: evilfreelancer/openapi-to-mcp:0.1.7@sha256:5ab31fd9c603e73f30cc4c621326a47f4073cca802cd0822ef63100dbd7b4c85
+    profiles:
+      - github-extra
+    restart: always
+    init: true
+    read_only: true
+    user: node
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # The upstream server takes the GitHub token from its environment, so a
+    # minimal wrapper copies it from the Docker secret. It never appears in
+    # the Compose configuration or in `docker inspect`. A file-backed Compose
+    # secret keeps the host file ownership, so a 0600 file owned by another
+    # UID is unreadable for the node user; fail with the fix instead of
+    # crashing later on an empty token.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        if [ ! -s /run/secrets/github-extra-token ]; then
+          echo "github-extra-token is empty or not readable by uid $$(id -u); chown it to the container user and keep it 0600" >&2
+          exit 1
+        fi
+        MCP_API_BEARER_TOKEN="$$(cat /run/secrets/github-extra-token)"
+        export MCP_API_BEARER_TOKEN
+        exec node dist/index.js
+
+    environment:
+      MCP_OPENAPI_SPEC: /github-extra/openapi.json
+      MCP_API_BASE_URL: https://api.github.com
+      # Defense in depth: only these two operations become MCP tools even if
+      # the mounted spec were wider.
+      MCP_INCLUDE_ENDPOINTS: get:/user/repository_invitations,patch:/user/repository_invitations/{invitation_id}
+      MCP_TOOL_PREFIX: github
+      MCP_SERVER_NAME: github-extra
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3100"
+
+    volumes:
+      - type: bind
+        source: ./github-extra/openapi.json
+        target: /github-extra/openapi.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+    secrets:
+      - github-extra-token
+
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+
+    # No default network and no published ports: only Kleidophoros can reach
+    # it, while the backend keeps HTTPS egress to api.github.com.
+    networks:
+      - github-extra
+
 secrets:
   git-auth:
     file: ./config/git-auth.conf
   mcp-auth:
     file: ./config/mcp-auth.json
+  github-extra-token:
+    file: ./config/github-extra-token
 
 volumes:
   workspace:
   code-server-home:
   git-config:
   opencode-home:
+
+networks:
+  # Trusted clients and Kleidophoros.
+  default: {}
+  # Internal network: only opencode and reconciler, no egress.
+  reconciliation:
+    internal: true
+  # Dedicated privileged backend network: only Kleidophoros and one MCP
+  # backend. Not internal, because the backend needs HTTPS egress to
+  # api.github.com.
+  github-extra: {}

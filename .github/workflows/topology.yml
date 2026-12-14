@@ -1,0 +1,80 @@
+---
+name: Topology
+
+"on":
+  pull_request:
+    branches:
+      - main
+      - rc
+  push:
+    branches:
+      - main
+      - rc
+
+jobs:
+  topology:
+    name: "Topology"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: topology-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Prepare local configuration
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .opencode.env
+          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .reconciler.env
+          printf 'PASSWORD=ci-code-server-password\n' > .code-server.env
+          # Kleidophoros refuses to start without at least one Git upstream;
+          # an explicitly anonymous one needs no credentials.
+          printf 'github.com "";\n' > config/git-auth.conf
+          # It also requires one MCP upstream. The public GitHub MCP route is
+          # never called in this phase; the github-extra route is absent.
+          printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
+          printf 'ci-dummy-token\n' > config/github-extra-token
+          # File-backed Compose secrets keep the host ownership, and the
+          # backend runs as node (UID 1000): the token must belong to it.
+          # Keep the token private; never make it world-readable. Set the mode
+          # before the chown: afterwards the runner no longer owns the file.
+          chmod 600 config/git-auth.conf config/mcp-auth.json config/github-extra-token
+          sudo chown 1000:1000 config/github-extra-token
+
+      - name: Validate the Compose file
+        run: docker compose config --quiet
+
+      - name: Start the base stack and check the disabled profile
+        run: |
+          set -euo pipefail
+          docker compose up -d --wait --wait-timeout 300
+          sh test/topology.sh
+
+      - name: Enable the github-extra route and profile
+        run: |
+          set -euo pipefail
+          # Start the backend before Kleidophoros: nginx resolves the upstream
+          # name when it loads the generated configuration.
+          docker compose --profile github-extra up -d --wait --wait-timeout 300
+          printf '{"github-extra":{"url":"http://github-extra:3100/mcp"}}\n' > config/mcp-auth.json
+          docker compose up -d --force-recreate kleidophoros
+          sh test/topology.sh
+
+      - name: Container logs
+        if: failure()
+        run: |
+          docker compose --profile github-extra ps -a
+          docker compose --profile github-extra logs --no-color
+          for container in $(docker compose --profile github-extra ps -a -q); do
+            docker inspect -f '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container"
+            docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}health exit {{.ExitCode}}: {{.Output}}{{end}}{{end}}' "$container"
+          done
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile github-extra down -v --remove-orphans
