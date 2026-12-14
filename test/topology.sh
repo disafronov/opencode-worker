@@ -195,8 +195,8 @@ if [ -n "$backend_all" ] && [ -z "$backend_running" ]; then
 	fail "github-extra exists but is not running (startup failed?)"
 fi
 
-expect_networks "opencode joins default and reconciliation" opencode "default reconciliation "
-expect_networks "code-server joins default only" code-server "default "
+expect_networks "opencode joins default, reconciliation and github-extra" opencode "default github-extra reconciliation "
+expect_networks "code-server joins default and github-extra" code-server "default github-extra "
 expect_networks "kleidophoros joins default and github-extra" kleidophoros "default github-extra "
 expect_networks "reconciler joins reconciliation only" reconciler "reconciliation "
 expect_ok "opencode publishes its port" test -n "$(compose port opencode 4096 2>/dev/null)"
@@ -256,11 +256,12 @@ if [ -n "$backend_running" ]; then
 		sh -c "docker inspect -f '{{json .Config.Cmd}}' '$backend_running' | grep -q 'dist/index.js'"
 	expect_reachable "github-extra listens on its MCP port" tcp_probe github-extra 127.0.0.1 3100
 
-	# Clients cannot reach the backend, by name, by address or via the host.
-	expect_blocked "opencode does not resolve github-extra" dns_service opencode github-extra
-	expect_blocked "code-server does not resolve github-extra" dns_service code-server github-extra
-	expect_blocked_ips "opencode cannot reach the backend by IP" opencode github-extra
-	expect_blocked_ips "code-server cannot reach the backend by IP" code-server github-extra
+	# The trusted clients reach the backend directly on its own network;
+	# the reconciler does not.
+	expect_reachable "opencode resolves github-extra" dns_service opencode github-extra
+	expect_reachable "code-server resolves github-extra" dns_service code-server github-extra
+	expect_reachable "opencode reaches the backend" tcp_service opencode github-extra 3100
+	expect_reachable "code-server reaches the backend" tcp_service code-server github-extra 3100
 	expect_blocked "opencode cannot reach the backend through host.docker.internal" \
 		tcp_service opencode host.docker.internal 3100
 	expect_blocked "reconciler does not resolve github-extra" dns_service reconciler github-extra
@@ -271,11 +272,11 @@ if [ -n "$backend_running" ]; then
 	expect_reachable "github-extra reaches Kleidophoros" tcp_service github-extra kleidophoros 8080
 	expect_reachable "github-extra has HTTPS egress to api.github.com" \
 		fetch_probe github-extra https://api.github.com
-	expect_blocked "github-extra does not resolve opencode" dns_service github-extra opencode
-	expect_blocked "github-extra does not resolve code-server" dns_service github-extra code-server
+	# The backend shares its network with the trusted clients (Docker networks
+	# are mutual), but not with the reconciler.
+	expect_reachable "github-extra resolves opencode" dns_service github-extra opencode
+	expect_reachable "github-extra resolves code-server" dns_service github-extra code-server
 	expect_blocked "github-extra does not resolve reconciler" dns_service github-extra reconciler
-	expect_blocked_ips "github-extra cannot reach opencode by IP" github-extra opencode
-	expect_blocked_ips "github-extra cannot reach code-server by IP" github-extra code-server
 
 	# End to end: MCP initialize and tools/list through Kleidophoros.
 	if ! compose exec -T opencode sh -c 'cat > /tmp/mcp-probe.js' < test/mcp-probe.js; then
