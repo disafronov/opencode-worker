@@ -117,6 +117,15 @@ function ensureSession() {
   api("post", "/api/session", body);
 }
 
+// Compare the parts of an action that define its behavior; the seed in
+// action.args is state, not configuration, so it is ignored.
+function actionMatches(current, desired) {
+  if (!current || current.type !== desired.type) return false;
+  if (desired.type === "code") return current.code === desired.code;
+  if (desired.type === "shell") return current.command === desired.command;
+  return JSON.stringify(current) === JSON.stringify(desired);
+}
+
 function payloadFiles() {
   return fs
     .readdirSync(DISPATCH_DIR)
@@ -149,7 +158,7 @@ function ensureAutomation(file) {
   }
 
   const sameTrigger = JSON.stringify(keep.trigger) === JSON.stringify(desired.trigger);
-  if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code || !sameTrigger) {
+  if (keep.sessionID !== SESSION_ID || !actionMatches(keep.action, desired.action) || !sameTrigger) {
     log(file + ": automation " + keep.id + " differs; replacing (state carried over as seed)");
     // The live state is the truth; a not-yet-run automation still carries its
     // bootstrap seed in args, and dropping it would re-wake handled items.
