@@ -36,7 +36,8 @@ jobs:
           # an explicitly anonymous one needs no credentials.
           printf 'github.com "";\n' > config/git-auth.conf
           # It also requires one MCP upstream. The public GitHub MCP route is
-          # never called in this phase; the github-extra route is absent.
+          # never called in this phase; github-extra is a direct client URL,
+          # not a Kleidophoros route.
           printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
           printf 'ci-dummy-token\n' > config/github-extra-token
           # File-backed Compose secrets keep the host ownership, and the
@@ -47,7 +48,10 @@ jobs:
           sudo chown 1000:1000 config/github-extra-token
 
       - name: Validate the Compose file
-        run: docker compose config --quiet
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          docker compose --profile github-extra config --quiet
 
       - name: Start the base stack and check the disabled profile
         run: |
@@ -55,14 +59,10 @@ jobs:
           docker compose up -d --wait --wait-timeout 300
           sh test/topology.sh
 
-      - name: Enable the github-extra route and profile
+      - name: Enable the github-extra profile
         run: |
           set -euo pipefail
-          # Start the backend before Kleidophoros: nginx resolves the upstream
-          # name when it loads the generated configuration.
           docker compose --profile github-extra up -d --wait --wait-timeout 300
-          printf '{"github-extra":{"url":"http://github-extra:3100/mcp"}}\n' > config/mcp-auth.json
-          docker compose up -d --force-recreate kleidophoros
           sh test/topology.sh
 
       - name: Container logs
