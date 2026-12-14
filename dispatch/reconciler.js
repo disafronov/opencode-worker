@@ -127,6 +127,13 @@ function payloadFiles() {
 function ensureAutomation(file) {
   const desired = JSON.parse(fs.readFileSync(DISPATCH_DIR + "/" + file, "utf8"));
   desired.sessionID = SESSION_ID;
+  if (desired.name === "poller-github" && desired.action.type === "code") {
+    for (const feature of ["GITHUB_INVITATIONS", "GITHUB_NOTIFICATIONS"]) {
+      if (process.env["DISPATCH_" + feature] === "1") continue;
+      const optionalBlock = new RegExp("// BEGIN OPTIONAL: " + feature + "[\\s\\S]*?// END OPTIONAL: " + feature);
+      desired.action.code = desired.action.code.replace(optionalBlock, "");
+    }
+  }
 
   const list = (api("get", "/api/experimental/automation") || {}).data || [];
   const same = list.filter((entry) => entry.name === desired.name);

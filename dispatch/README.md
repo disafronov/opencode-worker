@@ -118,3 +118,10 @@ OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js
 The tests extract the automation code from the payloads, so they cover
 exactly what is deployed: the runner runs its exact shell command against a
 test double of the `opencode` CLI, and the poller runs with fake `tools`.
+
+The GitHub poller registers its core tools by default. Set
+`DISPATCH_GITHUB_INVITATIONS=1` when OpenCode exposes the `github-extra`
+invitation tools. Set `DISPATCH_GITHUB_NOTIFICATIONS=1` when the GitHub MCP
+server exposes both `list_notifications` and `dismiss_notification`. Set these
+flags in the Compose project environment and recreate the reconciler. OpenCode
+validates all referenced tools when it registers an automation.
