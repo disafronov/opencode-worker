@@ -2,7 +2,8 @@
   "github": {
     "url": "https://api.githubcopilot.com/mcp/",
     "headers": {
-      "Authorization": "Bearer <github-pat>"
+      "Authorization": "Bearer <github-pat>",
+      "X-MCP-Toolsets": "default,notifications"
     }
   },
   "github-extra": {
