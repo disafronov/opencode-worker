@@ -32,7 +32,9 @@ jobs:
           printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .opencode.env
           printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .reconciler.env
           printf 'PASSWORD=ci-code-server-password\n' > .code-server.env
-          : > config/git-auth.conf
+          # Kleidophoros refuses to start without at least one Git upstream;
+          # an explicitly anonymous one needs no credentials.
+          printf 'git.example.org "";\n' > config/git-auth.conf
           printf '{}\n' > config/mcp-auth.json
           printf 'ci-dummy-token\n' > config/github-extra-token
           # File-backed Compose secrets keep the host ownership, and the
@@ -54,9 +56,11 @@ jobs:
       - name: Enable the github-extra route and profile
         run: |
           set -euo pipefail
+          # Start the backend before Kleidophoros: nginx resolves the upstream
+          # name when it loads the generated configuration.
+          docker compose --profile github-extra up -d --wait --wait-timeout 300
           printf '{"github-extra":{"url":"http://github-extra:3100/mcp"}}\n' > config/mcp-auth.json
           docker compose up -d --force-recreate kleidophoros
-          docker compose --profile github-extra up -d --wait --wait-timeout 300
           sh test/topology.sh
 
       - name: Container logs
