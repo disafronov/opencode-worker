@@ -1,4 +1,4 @@
-// Tests for the runner automation payload.
+// Tests for the runner queue handling.
 //
 // The payload in dispatch/runner.automation.json is the deployed artifact, so
 // the tests run its exact shell command against a test double of the
@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const ROOT = path.resolve(__dirname, "..");
+const ROOT = path.resolve(__dirname, "..", "..");
 const PAYLOAD = JSON.parse(fs.readFileSync(path.join(ROOT, "dispatch", "runner.automation.json"), "utf8"));
 
 // Minimal stand-in for the opencode CLI: it answers the endpoints the runner
@@ -50,8 +50,21 @@ else if (method === "post" && endpoint.indexOf("/api/session/") === 0 && endpoin
 process.stdout.write(JSON.stringify({ data: response }));
 `;
 
+// Preload that fails the atomic ledger commit after the prompt was accepted,
+// which is exactly the crash window the runner documents. Injected instead of
+// hoping for a permission error: the failure must be deterministic.
+const LEDGER_FAULT = `"use strict";
+const fs = require("node:fs");
+const renameSync = fs.renameSync;
+fs.renameSync = function (from, to) {
+  if (String(to).endsWith("/runner.json")) throw new Error("injected ledger commit failure");
+  return renameSync.apply(this, arguments);
+};
+`;
+
 const KEY = "disafronov/opencode-worker#28";
 const LEDGER_KEY = "poller-github|" + KEY;
+const STAMP = "2026-12-14T08:00:00.000Z";
 
 function sandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-test-"));
@@ -69,30 +82,34 @@ function sandbox() {
   return box;
 }
 
-// One queued activity, shaped like a poller pending entry.
+// One queued activity, shaped like a poller pending entry. It is
+// self-contained: its own stamp, event and dispatch intent.
 function item(box, overrides) {
   return Object.assign({
     key: KEY,
     number: 28,
-    stamp: "2026-12-14T08:00:00.000Z",
+    stamp: STAMP,
     url: "https://github.com/disafronov/opencode-worker/issues/28",
     title: "opencode-worker#28: fix pending activity",
     repo: "disafronov/opencode-worker",
     kind: "issue assigned",
     author: "disafronov",
+    event: { at: STAMP, author: "disafronov", source: "comment", id: 555 },
+    dispatch: true,
     directory: box.work,
     text: "Follow-up: please also handle the failed delivery."
   }, overrides);
 }
 
-// Poller state with one pending item from the maintainer.
+// Poller state with one pending item from the maintainer. `seen` deliberately
+// describes a newer bot event in some tests: the runner must not use it.
 function fixture(box, overrides) {
   const entry = item(box);
   return Object.assign({
     automations: [{
       name: "poller-github",
       state: {
-        seen: { [entry.key]: { u: entry.stamp, c: 1, e: entry.stamp + "|disafronov" } },
+        seen: { [entry.key]: { u: "2026-12-14T08:30:00.000Z", c: 2, e: "2026-12-14T08:30:00.000Z|disafronov-bot" } },
         pending: [entry]
       }
     }],
@@ -104,7 +121,7 @@ function fixture(box, overrides) {
 
 // Run one runner pass. `options.ledger` seeds the ledger (an object or a raw
 // string); without it, whatever the previous pass left on disk is reused, like
-// a real restart.
+// a real restart. `options.env` adds environment variables (fault injection).
 function run(box, payload, options) {
   const opts = options || {};
   if (opts.ledger !== undefined) {
@@ -118,9 +135,9 @@ function run(box, payload, options) {
       PATH: box.bin + ":" + process.env.PATH,
       FAKE_OPENCODE_FIXTURE: box.fixture,
       FAKE_OPENCODE_CALLS: box.calls,
-      RUNNER_STATE_DIR: box.state,
+      DISPATCH_STATE_DIR: box.state,
       OPENCODE_SERVER: "http://runner.test"
-    })
+    }, opts.env || {})
   });
   const calls = fs.readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const hasLedger = fs.existsSync(box.ledger) && fs.statSync(box.ledger).isFile();
@@ -136,6 +153,24 @@ function run(box, payload, options) {
 function posts(result) {
   return result.calls.filter((call) => call.method === "post");
 }
+
+function prompts(result) {
+  return result.calls.filter((call) => call.method === "post" && call.endpoint.endsWith("/prompt"));
+}
+
+test("a pending entry is delivered even when seen describes a newer bot event", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+
+  // The poller preserved the human entry while seen moved on to a bot event.
+  // Consulting seen here would silently acknowledge undelivered human work.
+  const result = run(box, fixture(box));
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(prompts(result).length, 1, "the queued human activity is delivered");
+  assert.equal(prompts(result)[0].payload.text, entry.text);
+  assert.equal(JSON.parse(result.ledgerText).processed[LEDGER_KEY], entry.stamp);
+});
 
 test("a follow-up during active work stays pending until a worker receives it", (t) => {
   const box = sandbox();
@@ -162,8 +197,7 @@ test("a follow-up during active work stays pending until a worker receives it", 
   const next = run(box, fixture(box));
   const created = posts(next).filter((call) => call.endpoint === "/api/session");
   assert.equal(created.length, 1);
-  const prompt = next.calls.find((call) => call.method === "post" && call.endpoint.endsWith("/prompt"));
-  assert.equal(prompt.payload.text, entry.text);
+  assert.equal(prompts(next)[0].payload.text, entry.text);
   assert.equal(JSON.parse(next.ledgerText).processed[LEDGER_KEY], entry.stamp);
 });
 
@@ -179,21 +213,17 @@ test("a failed delivery is retried and never acknowledged", (t) => {
 
   // The next pass delivers the same activity.
   const retried = run(box, fixture(box));
-  const prompt = retried.calls.find((call) => call.method === "post" && call.endpoint.endsWith("/prompt"));
-  assert.ok(prompt, "the prompt is retried");
-  assert.equal(prompt.payload.text, entry.text);
+  assert.equal(prompts(retried)[0].payload.text, entry.text);
   assert.equal(JSON.parse(retried.ledgerText).processed[LEDGER_KEY], entry.stamp);
 });
 
 test("an acknowledgement-only pass persists the ledger atomically", (t) => {
   const box = sandbox();
   t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
-  const entry = item(box);
-  const bot = fixture(box);
-  // The bot's own activity is acknowledged without starting a session.
-  bot.automations[0].state.seen[entry.key].e = entry.stamp + "|disafronov-bot";
+  const entry = item(box, { dispatch: false });
 
-  const result = run(box, bot);
+  // An explicit no-dispatch entry is acknowledged without a session.
+  const result = run(box, fixture(box, { automations: [{ name: "poller-github", state: { pending: [entry] } }] }));
   assert.equal(posts(result).length, 0);
   assert.equal(JSON.parse(result.ledgerText).processed[LEDGER_KEY], entry.stamp);
   // The atomic publish leaves only the ledger, never a temporary file.
@@ -231,4 +261,45 @@ test("an unreadable ledger is not treated as a missing one", (t) => {
   const result = run(box, fixture(box));
   assert.equal(posts(result).length, 0);
   assert.match(result.stdout, /ledger unreadable/);
+});
+
+// A ledger that parses but has the wrong shape is as dangerous as an
+// unparsable one: replacing it would forget the delivered stamps.
+for (const [name, raw] of [
+  ["null", "null"],
+  ["an array", "[]"],
+  ["a non-object processed map", '{"processed": []}'],
+  ["a non-string processed value", '{"processed": {"poller-github|' + KEY + '": 7}}']
+]) {
+  test("a ledger with " + name + " stops the pass", (t) => {
+    const box = sandbox();
+    t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+
+    const result = run(box, fixture(box), { ledger: raw });
+    assert.equal(posts(result).length, 0, "no work starts with an invalid ledger");
+    assert.equal(result.ledgerText, raw, "the invalid ledger is preserved for recovery");
+    assert.match(result.stdout, /ledger corrupt/);
+  });
+}
+
+test("a crash between the accepted prompt and the ledger commit re-delivers", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+  const fault = path.join(box.dir, "ledger-fault.js");
+  fs.writeFileSync(fault, LEDGER_FAULT);
+
+  // The prompt is accepted, then the ledger commit fails: the pass exits
+  // non-zero and the delivered stamp is not recorded.
+  const crashed = run(box, fixture(box), { env: { NODE_OPTIONS: "--require " + fault } });
+  assert.notEqual(crashed.status, 0, "the failed commit is not swallowed");
+  assert.equal(prompts(crashed).length, 1, "the prompt was already accepted");
+  assert.equal(crashed.ledgerText, null, "nothing was committed");
+  assert.deepEqual(fs.readdirSync(box.state), [], "no temporary ledger is left behind");
+
+  // Delivery is at-least-once: the next pass sends the same activity again.
+  const retried = run(box, fixture(box));
+  assert.equal(prompts(retried).length, 1, "the activity is re-delivered");
+  assert.equal(prompts(retried)[0].payload.text, entry.text);
+  assert.equal(JSON.parse(retried.ledgerText).processed[LEDGER_KEY], entry.stamp);
 });
