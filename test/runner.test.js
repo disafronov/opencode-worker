@@ -1,0 +1,234 @@
+// Tests for the runner automation payload.
+//
+// The payload in dispatch/runner.automation.json is the deployed artifact, so
+// the tests run its exact shell command against a test double of the
+// `opencode` CLI and a temporary state directory. No server, network or real
+// home directory is touched.
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+
+const ROOT = path.resolve(__dirname, "..");
+const PAYLOAD = JSON.parse(fs.readFileSync(path.join(ROOT, "dispatch", "runner.automation.json"), "utf8"));
+
+// Minimal stand-in for the opencode CLI: it answers the endpoints the runner
+// uses from a JSON fixture and records every call in a JSON-lines file.
+const FAKE_CLI = `#!/usr/bin/env node
+"use strict";
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const method = args[3];
+const endpoint = args[4];
+const dataIndex = args.indexOf("--data");
+const payload = dataIndex === -1 ? null : JSON.parse(args[dataIndex + 1]);
+const fixture = JSON.parse(fs.readFileSync(process.env.FAKE_OPENCODE_FIXTURE, "utf8"));
+fs.appendFileSync(process.env.FAKE_OPENCODE_CALLS, JSON.stringify({ method, endpoint, payload }) + "\\n");
+const route = (fixture.routes || {})[method + " " + endpoint];
+if (route && route.error) {
+  process.stderr.write(route.error + "\\n");
+  process.exit(1);
+}
+let response;
+if (route) response = route.data;
+else if (method === "get" && endpoint === "/api/experimental/automation") response = fixture.automations || [];
+else if (method === "get" && endpoint === "/api/session/active") response = fixture.active || {};
+else if (method === "get" && endpoint === "/api/session") response = fixture.sessions || [];
+else if (method === "get" && endpoint === "/api/model/default") response = fixture.model || null;
+else if (method === "post" && endpoint === "/api/session") response = { id: fixture.newSessionId || "ses_new" };
+else if (method === "post" && endpoint.indexOf("/api/session/") === 0 && endpoint.endsWith("/prompt")) {
+  if (fixture.failPrompt) {
+    process.stderr.write("prompt failed\\n");
+    process.exit(1);
+  }
+  response = {};
+}
+process.stdout.write(JSON.stringify({ data: response }));
+`;
+
+const KEY = "disafronov/opencode-worker#28";
+const LEDGER_KEY = "poller-github|" + KEY;
+
+function sandbox() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-test-"));
+  const box = {
+    dir,
+    state: path.join(dir, "state"),
+    bin: path.join(dir, "bin"),
+    work: path.join(dir, "work"),
+    ledger: path.join(dir, "state", "runner.json"),
+    calls: path.join(dir, "calls.jsonl"),
+    fixture: path.join(dir, "fixture.json")
+  };
+  for (const sub of [box.state, box.bin, box.work]) fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(box.bin, "opencode"), FAKE_CLI, { mode: 0o755 });
+  return box;
+}
+
+// One queued activity, shaped like a poller pending entry.
+function item(box, overrides) {
+  return Object.assign({
+    key: KEY,
+    number: 28,
+    stamp: "2026-12-14T08:00:00.000Z",
+    url: "https://github.com/disafronov/opencode-worker/issues/28",
+    title: "opencode-worker#28: fix pending activity",
+    repo: "disafronov/opencode-worker",
+    kind: "issue assigned",
+    author: "disafronov",
+    directory: box.work,
+    text: "Follow-up: please also handle the failed delivery."
+  }, overrides);
+}
+
+// Poller state with one pending item from the maintainer.
+function fixture(box, overrides) {
+  const entry = item(box);
+  return Object.assign({
+    automations: [{
+      name: "poller-github",
+      state: {
+        seen: { [entry.key]: { u: entry.stamp, c: 1, e: entry.stamp + "|disafronov" } },
+        pending: [entry]
+      }
+    }],
+    active: {},
+    sessions: [],
+    model: { id: "test-model", providerID: "test" }
+  }, overrides);
+}
+
+// Run one runner pass. `options.ledger` seeds the ledger (an object or a raw
+// string); without it, whatever the previous pass left on disk is reused, like
+// a real restart.
+function run(box, payload, options) {
+  const opts = options || {};
+  if (opts.ledger !== undefined) {
+    fs.writeFileSync(box.ledger, typeof opts.ledger === "string" ? opts.ledger : JSON.stringify(opts.ledger));
+  }
+  fs.writeFileSync(box.fixture, JSON.stringify(payload));
+  fs.writeFileSync(box.calls, "");
+  const result = spawnSync("bash", ["-c", PAYLOAD.action.command], {
+    encoding: "utf8",
+    env: Object.assign({}, process.env, {
+      PATH: box.bin + ":" + process.env.PATH,
+      FAKE_OPENCODE_FIXTURE: box.fixture,
+      FAKE_OPENCODE_CALLS: box.calls,
+      RUNNER_STATE_DIR: box.state,
+      OPENCODE_SERVER: "http://runner.test"
+    })
+  });
+  const calls = fs.readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const hasLedger = fs.existsSync(box.ledger) && fs.statSync(box.ledger).isFile();
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    calls,
+    ledgerText: hasLedger ? fs.readFileSync(box.ledger, "utf8") : null
+  };
+}
+
+function posts(result) {
+  return result.calls.filter((call) => call.method === "post");
+}
+
+test("a follow-up during active work stays pending until a worker receives it", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+  const oldStamp = "2026-12-14T07:00:00.000Z";
+  const ledger = { processed: { [LEDGER_KEY]: oldStamp } };
+
+  // An active session owns the item. Its update time proves nothing, so both
+  // a stale and a fresh timestamp must leave the follow-up pending.
+  for (const updated of [0, Date.now()]) {
+    const busy = fixture(box, {
+      active: { ses_worker: true },
+      sessions: [{ id: "ses_worker", title: entry.title, time: { updated } }]
+    });
+    const result = run(box, busy, { ledger });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(posts(result).length, 0, "no second session while the worker is active");
+    assert.match(result.stdout, /pending/);
+    assert.equal(JSON.parse(result.ledgerText).processed[LEDGER_KEY], oldStamp, "the follow-up is not acknowledged");
+  }
+
+  // The worker finished: the preserved follow-up is delivered now.
+  const next = run(box, fixture(box));
+  const created = posts(next).filter((call) => call.endpoint === "/api/session");
+  assert.equal(created.length, 1);
+  const prompt = next.calls.find((call) => call.method === "post" && call.endpoint.endsWith("/prompt"));
+  assert.equal(prompt.payload.text, entry.text);
+  assert.equal(JSON.parse(next.ledgerText).processed[LEDGER_KEY], entry.stamp);
+});
+
+test("a failed delivery is retried and never acknowledged", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+
+  const failed = run(box, fixture(box, { failPrompt: true }));
+  assert.equal(posts(failed).filter((call) => call.endpoint === "/api/session").length, 1);
+  assert.match(failed.stdout, /failed/);
+  assert.equal(failed.ledgerText, null, "nothing was delivered, so nothing is acknowledged");
+
+  // The next pass delivers the same activity.
+  const retried = run(box, fixture(box));
+  const prompt = retried.calls.find((call) => call.method === "post" && call.endpoint.endsWith("/prompt"));
+  assert.ok(prompt, "the prompt is retried");
+  assert.equal(prompt.payload.text, entry.text);
+  assert.equal(JSON.parse(retried.ledgerText).processed[LEDGER_KEY], entry.stamp);
+});
+
+test("an acknowledgement-only pass persists the ledger atomically", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+  const bot = fixture(box);
+  // The bot's own activity is acknowledged without starting a session.
+  bot.automations[0].state.seen[entry.key].e = entry.stamp + "|disafronov-bot";
+
+  const result = run(box, bot);
+  assert.equal(posts(result).length, 0);
+  assert.equal(JSON.parse(result.ledgerText).processed[LEDGER_KEY], entry.stamp);
+  // The atomic publish leaves only the ledger, never a temporary file.
+  assert.deepEqual(fs.readdirSync(box.state).sort(), ["runner.json"]);
+});
+
+test("a restart keeps delivered stamps from re-waking an item", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const entry = item(box);
+  // A previous process already delivered this stamp.
+  const ledger = { processed: { [LEDGER_KEY]: entry.stamp } };
+
+  const result = run(box, fixture(box), { ledger });
+  assert.equal(posts(result).length, 0);
+  assert.equal(JSON.parse(result.ledgerText).processed[LEDGER_KEY], entry.stamp);
+});
+
+test("a corrupt ledger stops the pass instead of being overwritten", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  const corrupt = "{ this is not json";
+
+  const result = run(box, fixture(box), { ledger: corrupt });
+  assert.equal(posts(result).length, 0, "no work starts without known delivered stamps");
+  assert.equal(result.ledgerText, corrupt, "the corrupt ledger is preserved for recovery");
+  assert.match(result.stdout, /ledger corrupt/);
+});
+
+test("an unreadable ledger is not treated as a missing one", (t) => {
+  const box = sandbox();
+  t.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+  fs.mkdirSync(box.ledger);
+
+  const result = run(box, fixture(box));
+  assert.equal(posts(result).length, 0);
+  assert.match(result.stdout, /ledger unreadable/);
+});

@@ -44,4 +44,5 @@ OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js
 ```
 
 The runner tests extract the runner from `runner.automation.json`, so they
-cover exactly what is deployed.
+cover exactly what is deployed. The queue tests run its exact shell command
+against a test double of the `opencode` CLI and a temporary state directory.
