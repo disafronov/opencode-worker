@@ -278,10 +278,11 @@ if [ -n "$backend_running" ]; then
 	expect_blocked_ips "github-extra cannot reach code-server by IP" github-extra code-server
 
 	# End to end: MCP initialize and tools/list through Kleidophoros.
-	if compose cp test/mcp-probe.js opencode:/tmp/mcp-probe.js >/dev/null 2>&1 &&
-		compose exec -T opencode node /tmp/mcp-probe.js http://kleidophoros:8080/mcp/github-extra \
-			github_user_repository_invitations \
-			github_user_repository_invitations_invitation_id; then
+	if ! compose exec -T opencode sh -c 'cat > /tmp/mcp-probe.js' < test/mcp-probe.js; then
+		fail "MCP probe: cannot copy the probe into the opencode container"
+	elif compose exec -T opencode node /tmp/mcp-probe.js http://kleidophoros:8080/mcp/github-extra \
+		github_user_repository_invitations \
+		github_user_repository_invitations_invitation_id; then
 		pass "MCP initialize and tools/list through Kleidophoros expose exactly the two invitation tools"
 	else
 		fail "MCP initialize and tools/list through Kleidophoros expose exactly the two invitation tools"
