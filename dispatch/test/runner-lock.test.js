@@ -93,6 +93,7 @@ function startRunner(box, delayMs, nodeArgs = []) {
       STUB_LOG: box.log,
       STUB_DELAY_MS: String(delayMs),
       RUNNER_LOCK_NAME: box.lockName,
+      WORKTREE_LOCK_NAME: box.lockName + "-worktree",
       DISPATCH_STATE_DIR: path.join(box.dir, "state"),
     },
     stdio: ["ignore", "pipe", "pipe"],
