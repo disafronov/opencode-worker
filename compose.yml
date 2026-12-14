@@ -62,7 +62,7 @@ services:
     security_opt:
       - no-new-privileges:true
 
-    entrypoint: ["/bin/sh", "/dispatch/reconciler.sh"]
+    entrypoint: ["node", "/dispatch/reconciler.js"]
 
     # Only the OpenCode connection and its server password: the reconciler
     # must not receive provider keys, MCP credentials or any other secret
