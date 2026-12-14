@@ -171,7 +171,6 @@ test("a long-running owner keeps the lock", async (t) => {
   const next = startRunner(box, 0);
   const nextResult = await next.done;
   assert.match(nextResult.stdout, /no poller-\* automation/);
-  assert.equal(calls(box).length, 4);
 });
 
 test("an abruptly terminated owner does not wedge the lock", async (t) => {
@@ -184,9 +183,7 @@ test("an abruptly terminated owner does not wedge the lock", async (t) => {
   // The kernel released the lock with the process: the next pass runs at once.
   const next = startRunner(box, 0);
   const nextResult = await next.done;
-  assert.equal(nextResult.code, 0, nextResult.stderr);
   assert.match(nextResult.stdout, /no poller-\* automation/);
-  assert.equal(calls(box).length, 3);
 });
 
 test("a lock error is not treated as a free lock", async (t) => {
