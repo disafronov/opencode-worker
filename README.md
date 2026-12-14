@@ -39,6 +39,12 @@ Docker Compose deployment for an OpenCode worker environment.
 
    Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
 
+   The GitHub route in `config/mcp-auth.json.example` carries
+   `X-MCP-Toolsets: default,notifications`: the dispatcher poller processes
+   actionable GitHub notifications through those tools, and the token needs
+   the corresponding notification access. Without them the poller keeps
+   working from search alone.
+
 4. Ensure `config/opencode/` exists (mounted read-only into the `opencode` container).
 
 ## Run

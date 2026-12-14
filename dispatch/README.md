@@ -37,7 +37,7 @@ automations whose payload files have been removed.
 |---|---|
 | `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
 | `reconciler.sh` | Loop: one pass, then sleep. |
-| `poller-github.automation.json` | GitHub work poller. |
+| `poller-github.automation.json` | GitHub work poller: turns activity into the queue; accepts trusted invitations and processes notifications when those backends are available. |
 | `runner.automation.json` | Queue delivery, session and worktree lifecycle. |
 | `nudger.automation.json` | Detects and nudges potentially unfinished sessions. |
 | `test/` | Deterministic regression tests (`node --test dispatch/test/`). |
@@ -48,6 +48,13 @@ The poller queues one self-contained entry per activity: its own stamp, the
 event that caused it (identity and author) and an explicit dispatch intent.
 The runner never re-classifies a queued entry with the newer mutable `seen`
 cache - a newer bot event must not acknowledge older human work.
+
+The poller also accepts repository invitations from trusted actors through the
+optional `github-extra` backend and resolves actionable notifications through
+the same queue when the GitHub MCP exposes the notification tools. Both phases
+are optional: without those tools it falls back to search polling, unknown
+invitations stay pending, and a notification is marked read only after the run
+that queued its work persisted its state.
 
 The runner keeps a ledger (`$DISPATCH_STATE_DIR/runner.json`, by default
 `/home/node/.local/state/runner.json`) mapping `<poller>|<item>` to the last
