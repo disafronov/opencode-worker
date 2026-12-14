@@ -29,5 +29,5 @@ jobs:
         with:
           node-version: 26
 
-      - name: Run dispatch regression tests
-        run: node --test dispatch/
+      - name: Run regression tests
+        run: node --test dispatch/ test/

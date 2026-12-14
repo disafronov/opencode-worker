@@ -4,5 +4,8 @@
     "headers": {
       "Authorization": "Bearer <github-pat>"
     }
+  },
+  "github-extra": {
+    "url": "http://github-extra:3100/mcp"
   }
 }

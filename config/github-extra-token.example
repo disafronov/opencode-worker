@@ -1,0 +1,4 @@
+# Classic GitHub PAT with only the repo:invite scope.
+# Copy to config/github-extra-token (Docker secret) and chmod 600.
+# Never commit the real token.
+replace-with-repo-invite-pat
