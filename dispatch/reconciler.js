@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// reconcile.js - Keep the integration dispatch state alive.
+// reconciler.js - Keep the integration dispatch state alive.
 //
 // Desired state:
 //   - one dispatcher session with a fixed id;
