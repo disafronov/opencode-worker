@@ -3,7 +3,7 @@
   "sessionID": "ses_github_assigned_work_poller",
   "trigger": {
     "type": "every",
-    "every": "2 minutes"
+    "every": "5 minutes"
   },
   "action": {
     "type": "code",
