@@ -38,6 +38,10 @@ up on its next pass and reseeds the automation from its live state.
 ## Test
 
 ```sh
+node --test dispatch/runner.test.js
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js --dry-run
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js
 ```
+
+The runner tests extract the runner from `runner.automation.json`, so they
+cover exactly what is deployed.
