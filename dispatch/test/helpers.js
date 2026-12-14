@@ -37,6 +37,9 @@ function loadSource(file, marker) {
 // guard forbids env lookups in the embedded command), so the sandbox values
 // are injected into the extracted source text instead of through process.env.
 function isolate(source, box) {
+  // The programs log to the container journal (pid 1); in the sandbox that is
+  // this test process's own output.
+  source = source.replace('"/proc/1/fd/1"', '"/proc/self/fd/1"').replace('"/proc/1/fd/2"', '"/proc/self/fd/2"');
   if (box.workspace) source = source.replace('collectRepos("/srv"', "collectRepos(" + JSON.stringify(box.workspace));
   if (box.state) source = source.replace('const STATE_DIR = "/home/node/.local/state";', "const STATE_DIR = " + JSON.stringify(box.state) + ";");
   if (box.worktrees) {
