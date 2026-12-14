@@ -36,10 +36,12 @@ services:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
 
     # A trusted client: it reaches Kleidophoros (Git and MCP) on the default
-    # network and the reconciler target on the reconciliation network.
+    # network, the reconciler target on the reconciliation network, and the
+    # github-extra MCP directly (that backend stays isolated from the rest).
     networks:
       - default
       - reconciliation
+      - github-extra
 
     depends_on:
       kleidophoros:
@@ -115,9 +117,11 @@ services:
           subpath: gitconfig
           nocopy: true
 
-    # A trusted client with full Kleidophoros access (Git and MCP).
+    # A trusted client with full Kleidophoros access (Git and MCP) and direct
+    # access to the github-extra MCP backend.
     networks:
       - default
+      - github-extra
 
     depends_on:
       kleidophoros:
