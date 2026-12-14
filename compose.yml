@@ -155,7 +155,7 @@ services:
   # trusted clients (opencode, code-server) on its own network.
   # Start it with: docker compose --profile github-extra up -d
   github-extra:
-    image: evilfreelancer/openapi-to-mcp:0.1.7@sha256:5ab31fd9c603e73f30cc4c621326a47f4073cca802cd0822ef63100dbd7b4c85
+    image: evilfreelancer/openapi-to-mcp:0.1.7
     profiles:
       - github-extra
     restart: always
