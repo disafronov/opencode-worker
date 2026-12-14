@@ -100,13 +100,27 @@ outside this isolation model.
 node --test dispatch/ test/
 ```
 
-`test/topology.sh` checks the boundaries on real containers (DNS and direct IP
-access from each service, backend egress, published ports). It needs a running
+`test/topology.sh` checks the boundaries on real containers: exact network
+membership, DNS and direct-IP reachability in both directions, published
+ports, reconciler egress, backend secret readability and startup, and the MCP
+`initialize`/`tools/list` surface through Kleidophoros. It needs a running
 stack and Docker on the host:
 
 ```sh
-sh test/topology.sh
+docker compose up -d
+sh test/topology.sh                    # base topology; the disabled route must fail
+docker compose --profile github-extra up -d
+sh test/topology.sh                    # full backend isolation and MCP checks
 ```
+
+The `Topology` GitHub Actions workflow runs both phases on a runner with
+Docker, with mock credentials: a dummy invitation token, and no GitHub
+mutation is issued. Real GitHub API behavior (egress with a real PAT, actually
+accepting an invitation) is a manual smoke test on a deployed host, not a CI
+check.
+
+`test/mcp-probe.js` is the dependency-free MCP client used by the topology
+check; it is not part of the Node regression suite.
 
 ## GitHub invitations backend
 
