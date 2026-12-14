@@ -52,7 +52,7 @@ services:
 
   reconciler:
     # No OpenCode runtime: the reconciler talks plain HTTP to the API.
-    image: node:24-alpine
+    image: node:24.24-alpine3.25
     user: node
     restart: always
     init: true
