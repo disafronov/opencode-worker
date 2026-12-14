@@ -1,5 +1,5 @@
 {
-  "name": "github-assigned-work-poller",
+  "name": "poller-github",
   "sessionID": "ses_github_assigned_work_poller",
   "trigger": {
     "type": "every",
