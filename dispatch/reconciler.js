@@ -54,7 +54,7 @@ function defaultModel() {
     const data = res && res.data;
     return data ? { id: data.id || data.modelID, providerID: data.providerID } : null;
   } catch (err) {
-    log("default model lookup failed: " + (err.message || err));
+    console.error("default model lookup failed: " + (err.message || err));
     return null;
   }
 }
@@ -194,7 +194,7 @@ try {
       api("delete", "/api/session/" + SESSION_ID);
       log("session deleted for rebuild: " + SESSION_ID);
     } catch (err) {
-      log("session delete failed (continuing): " + (err.message || err));
+      console.error("session delete failed (continuing): " + (err.message || err));
     }
     ensureSession();
     return;
@@ -203,5 +203,5 @@ try {
   for (const file of payloadFiles()) ensureAutomation(file);
 } catch (err) {
   // A missing server or a transient API error must not stop the loop.
-  log("reconcile failed: " + (err && err.message ? err.message : err));
+  console.error("reconcile failed: " + (err && err.message ? err.message : err));
 }
