@@ -20,6 +20,17 @@ const runPoller = new AsyncFunction("tools", "args", "state", PAYLOAD.action.cod
 
 const BOT = "disafronov-bot";
 
+// The actual MCP tool result shape: a text block carrying JSON (verified
+// against openapi-to-mcp for the invitation backend and the official GitHub
+// MCP for notifications), or an isError envelope instead of a thrown error.
+function mcpResult(payload) {
+  return { content: [{ type: "text", text: typeof payload === "string" ? payload : JSON.stringify(payload) }] };
+}
+
+function mcpError(message) {
+  return { content: [{ type: "text", text: "Error: " + message }], isError: true };
+}
+
 // A GitHub item as the search API returns it.
 function item(number, options) {
   const opts = options || {};
@@ -39,6 +50,7 @@ function item(number, options) {
 function toolsFor(fixture) {
   const github = {
     search_issues: async (request) => {
+      if (fixture.searchError) throw new Error("search failed");
       const query = request.query;
       if (query.indexOf("assignee") === 0) return { items: fixture.assigned || [] };
       if (query.indexOf("review-requested") === 0) return { items: fixture.reviews || [] };
@@ -78,10 +90,12 @@ function toolsFor(fixture) {
   if (fixture.notifications !== undefined) {
     github.list_notifications = async (request) => {
       if (fixture.notificationsError) throw new Error(fixture.notificationsError);
+      if (fixture.notificationsEnvelopeError) return mcpError(fixture.notificationsEnvelopeError);
       const pages = fixture.notifications;
-      return Array.isArray(pages) && pages.every((page) => Array.isArray(page))
+      const page = Array.isArray(pages) && pages.every((entry) => Array.isArray(entry))
         ? pages[request.page - 1] || []
         : pages;
+      return mcpResult(page);
     };
   }
   if (fixture.dismiss !== undefined) {
@@ -92,6 +106,7 @@ function toolsFor(fixture) {
         throw new Error("dismiss failed");
       }
       (fixture.dismissed = fixture.dismissed || []).push(request.threadID);
+      return mcpResult("Notification marked as read");
     };
   }
   const toolset = { github };
@@ -99,16 +114,22 @@ function toolsFor(fixture) {
     toolset["github-extra"] = {
       github_user_repository_invitations: async (request) => {
         if (fixture.invitationListError) throw new Error(fixture.invitationListError);
+        if (fixture.invitationListEnvelopeError) return mcpError(fixture.invitationListEnvelopeError);
+        if (fixture.invitationListOddShape) return { unexpected: true };
         const pages = fixture.invitations;
-        return Array.isArray(pages) && pages.every((page) => Array.isArray(page))
+        const page = Array.isArray(pages) && pages.every((entry) => Array.isArray(entry))
           ? pages[request.page - 1] || []
           : pages;
+        return mcpResult(page);
       },
       github_user_repository_invitations_invitation_id: async (request) => {
         const failure = (fixture.acceptFailures || {})[request.invitation_id];
         if (failure === "404") throw new Error("GitHub API error: 404 Not Found");
+        if (failure === "envelope") return mcpError("Request failed with status code 500");
         if (failure) throw new Error(failure);
         (fixture.accepted = fixture.accepted || []).push(request.invitation_id);
+        // HTTP 204 No Content, as the adapter reports it.
+        return mcpResult("");
       }
     };
   }
@@ -257,4 +278,123 @@ test("subscription noise is never dispatched", async () => {
   const result = await poll(fixture, null);
   assert.equal(result.state.pending.length, 0);
   assert.deepEqual(result.state.notifications.ack, {});
+});
+
+test("a trusted invitation is accepted even when the search fails", async () => {
+  const fixture = {
+    searchError: true,
+    invitations: [[{ id: 9, inviter: { login: "disafronov" }, repository: { full_name: "disafronov/h", owner: { login: "disafronov" } } }]],
+    accepted: []
+  };
+  const result = await poll(fixture, null);
+  assert.deepEqual(fixture.accepted, [9]);
+  assert.equal(result.state.invitations["9"].state, "accepted");
+  assert.match(result.send.prompt, /Dispatch poller error/);
+});
+
+test("an invitation MCP error envelope is recorded, not read as an empty list", async () => {
+  const fixture = {
+    invitations: [],
+    invitationListEnvelopeError: "Request failed with status code 500",
+    assigned: [item(1, { updated: "2026-12-11T10:05:00Z", comments: 1 })],
+    comments: { 1: [HUMAN] }
+  };
+  const result = await poll(fixture, null);
+  assert.match(result.state.invitationsError, /500/);
+  assert.equal(result.state.pending.length, 1);
+});
+
+test("an unexpected invitation shape fails observably without losing state", async () => {
+  const fixture = { invitations: [], invitationListOddShape: true };
+  const result = await poll(fixture, {
+    lastPoll: "2026-12-11T09:00:00Z",
+    invitations: { "9": { attempts: 0 } },
+    invitationsError: null
+  });
+  assert.match(result.state.invitationsError, /unexpected invitation response/);
+  assert.equal(result.state.invitations["9"].attempts, 0);
+});
+
+test("an acceptance MCP error envelope is not a success", async () => {
+  const fixture = {
+    invitations: [[{ id: 8, inviter: { login: "disafronov" }, repository: { full_name: "disafronov/g", owner: { login: "disafronov" } } }]],
+    acceptFailures: { 8: "envelope" }
+  };
+  const result = await poll(fixture, null);
+  assert.equal(result.state.invitations["8"].state, undefined);
+  assert.equal(result.state.invitations["8"].attempts, 1);
+  assert.match(result.state.invitations["8"].lastError, /500/);
+});
+
+test("a trusted invitation recovers after a long backoff", async () => {
+  const fixture = {
+    invitations: [[{ id: 7, inviter: { login: "disafronov" }, repository: { full_name: "disafronov/f", owner: { login: "disafronov" } } }]],
+    accepted: []
+  };
+  const result = await poll(fixture, {
+    lastPoll: "2026-12-11T09:00:00Z",
+    invitations: { "7": { attempts: 12, lastError: "hiccup", nextAttemptAt: new Date(Date.now() - 1000).toISOString() } }
+  });
+  assert.deepEqual(fixture.accepted, [7]);
+  assert.equal(result.state.invitations["7"].state, "accepted");
+});
+
+test("a newer event in an acked thread is queued before it is marked read", async () => {
+  const fixture = {
+    notifications: [[{ id: "70", unread: true, reason: "assign", updated_at: "2026-12-11T10:20:00Z", subject: { title: "item 41", type: "Issue", url: "https://api.github.com/repos/o/r/issues/41" } }]],
+    items: { 41: { number: 41, title: "item 41", html_url: "https://github.com/o/r/issues/41", updated_at: "2026-12-11T10:20:00Z", comments: 2, user: { login: "human" } } },
+    comments: { 41: [HUMAN, { id: 705, created_at: "2026-12-11T10:20:00Z", user: { login: "human" } }] },
+    dismiss: [],
+    dismissed: []
+  };
+  const result = await poll(fixture, {
+    lastPoll: "2026-12-11T09:00:00Z",
+    notifications: {
+      seen: { "70": "2026-12-11T10:15:00Z" },
+      ack: { "70": { key: "o/r#41", stamp: "2026-12-11T10:15:00Z", attempts: 0 } }
+    }
+  });
+  assert.deepEqual(fixture.dismissed, []);
+  assert.equal(result.state.pending.length, 1);
+  assert.equal(result.state.notifications.ack["70"].stamp, "2026-12-11T10:20:00Z");
+});
+
+test("a failed notification listing does not dismiss a pending ack", async () => {
+  const fixture = { notifications: [], notificationsError: "listing failed", dismiss: [], dismissed: [] };
+  const result = await poll(fixture, {
+    lastPoll: "2026-12-11T09:00:00Z",
+    notifications: { seen: {}, ack: { "71": { key: "o/r#42", stamp: "2026-12-11T10:15:00Z", attempts: 0 } } }
+  });
+  assert.deepEqual(fixture.dismissed, []);
+  assert.ok(result.state.notifications.ack["71"]);
+});
+
+test("the notification window rotates past persistent unread noise", async () => {
+  const noisePage = [];
+  for (let index = 0; index < 50; index += 1) {
+    noisePage.push({
+      id: "9" + index,
+      unread: true,
+      reason: "subscribed",
+      updated_at: "2026-12-11T09:00:00Z",
+      subject: { title: "noise " + index, type: "Issue", url: "https://api.github.com/repos/o/r/issues/" + (500 + index) }
+    });
+  }
+  const fixture = {
+    notifications: [
+      noisePage,
+      noisePage,
+      noisePage,
+      noisePage,
+      [{ id: "80", unread: true, reason: "assign", updated_at: "2026-12-11T10:05:00Z", subject: { title: "item 50", type: "Issue", url: "https://api.github.com/repos/o/r/issues/50" } }]
+    ],
+    items: { 50: { number: 50, title: "item 50", html_url: "https://github.com/o/r/issues/50", updated_at: "2026-12-11T10:05:00Z", comments: 0, user: { login: "human" } } },
+    dismiss: []
+  };
+  const first = await poll(fixture, null);
+  assert.equal(first.state.pending.length, 0);
+  assert.equal(first.state.notifications.page, 5);
+  const second = await poll(fixture, first.state);
+  assert.equal(second.state.pending.length, 1);
+  assert.equal(second.state.pending[0].key, "o/r#50");
 });

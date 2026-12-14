@@ -54,7 +54,12 @@ optional `github-extra` backend and resolves actionable notifications through
 the same queue when the GitHub MCP exposes the notification tools. Both phases
 are optional: without those tools it falls back to search polling, unknown
 invitations stay pending, and a notification is marked read only after the run
-that queued its work persisted its state.
+that queued its work persisted its state and only when the listing shows no
+newer activity in that thread. Failed invitation acceptances back off across
+runs (capped, never abandoned), and the notification window rotates so
+persistent unread noise cannot starve later threads. Tool results are
+validated: the unwrapped payload and the raw MCP result are both understood,
+and an `isError` envelope is an error, never an empty list or a success.
 
 The runner keeps a ledger (`$DISPATCH_STATE_DIR/runner.json`, by default
 `/home/node/.local/state/runner.json`) mapping `<poller>|<item>` to the last
