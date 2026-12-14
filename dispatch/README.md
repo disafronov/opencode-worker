@@ -36,7 +36,6 @@ automations whose payload files have been removed.
 | File | Purpose |
 |---|---|
 | `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
-| `reconciler.sh` | Loop: one pass, then sleep. |
 | `poller-github.automation.json` | GitHub work poller: turns activity into the queue; accepts trusted invitations and processes notifications when those backends are available. |
 | `runner.automation.json` | Queue delivery, session and worktree lifecycle. |
 | `nudger.automation.json` | Detects and nudges potentially unfinished sessions. |
@@ -101,23 +100,22 @@ explicit conclusion, and sends at most three nudges per pass. Its ledger
 records sessions already nudged. These checks are heuristic, not proof of
 completion.
 
-The reconciler talks to the server through the `opencode` CLI, so it also
-needs the OpenCode server password when the server enables auth: the CLI reads
-`OPENCODE_PASSWORD` (with `OPENCODE_SERVER_PASSWORD` as a fallback). In Compose
-that single value lives in `.reconciler.env`; the reconciler receives no other
-credential.
+The reconciler talks to the server over plain HTTP with Basic auth (user
+`opencode`), so it needs the OpenCode server password when the server enables
+auth: it reads `OPENCODE_PASSWORD`. In Compose that single value lives in
+`.reconciler.env`; the reconciler receives no other credential and needs no
+OpenCode runtime.
 
 ## Test
 
 ```sh
-node --test dispatch/test/
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --dry-run
-OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js
+OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --once
 ```
 
-The tests extract the automation code from the payloads, so they cover
-exactly what is deployed: the runner runs its exact shell command against a
-test double of the `opencode` CLI, and the poller runs with fake `tools`.
+The payload test suite lives in the source repository (`github-work-poller`,
+`make test`): it extracts the automation code from the payloads, so it covers
+exactly what is deployed.
 
 The GitHub poller registers its core tools by default. Set
 `DISPATCH_GITHUB_INVITATIONS=1` when OpenCode exposes the `github-extra`

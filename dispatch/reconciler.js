@@ -195,7 +195,7 @@ async function ensureAutomation(file) {
 // The automations stay anchored to the same session id, so they survive it.
 const REBUILD_SESSION = process.argv.includes("--rebuild-session");
 
-async function main() {
+async function runOnce() {
   if (REBUILD_SESSION) {
     try {
       await api("delete", "/api/session/" + SESSION_ID);
@@ -210,7 +210,24 @@ async function main() {
   for (const file of payloadFiles()) await ensureAutomation(file);
 }
 
-main().catch((err) => {
+// The service is a loop by default. --dry-run, --rebuild-session and --once
+// are explicit one-shot modes (diagnostics, rebuild, a single pass).
+const ONE_SHOT =
+  DRY_RUN || REBUILD_SESSION || process.argv.includes("--once");
+const INTERVAL_MS = Number(process.env.RECONCILE_INTERVAL || 300) * 1000;
+
+function failed(err) {
   // A missing server or a transient API error must not stop the loop.
   console.error("reconcile failed: " + (err && err.message ? err.message : err));
-});
+}
+
+if (ONE_SHOT) {
+  runOnce().catch(failed);
+} else {
+  const tick = () => {
+    runOnce()
+      .catch(failed)
+      .finally(() => setTimeout(tick, INTERVAL_MS));
+  };
+  tick();
+}
