@@ -299,9 +299,13 @@ test("a crash between the accepted prompt and the ledger commit re-delivers", (t
   // non-zero and the delivered stamp is not recorded.
   const crashed = run(box, fixture(box), { env: { NODE_OPTIONS: "--require " + fault } });
   assert.notEqual(crashed.status, 0, "the failed commit is not swallowed");
-  assert.equal(prompts(crashed).length, 1, "the prompt was already accepted");
+  // The item prompt plus the error report to the console session.
+  const workPrompts = prompts(crashed).filter((call) => call.endpoint.indexOf("ses_dispatcher") === -1);
+  assert.equal(workPrompts.length, 1, "the prompt was already accepted");
+  assert.equal(prompts(crashed).length, 2, "the error is reported to the console");
   assert.equal(crashed.ledgerText, null, "nothing was committed");
-  assert.deepEqual(fs.readdirSync(box.state), [], "no temporary ledger is left behind");
+  // The error marker for the console is expected; no ledger temp file is.
+  assert.deepEqual(fs.readdirSync(box.state).filter((name) => name !== "runner-error.txt"), [], "no temporary ledger is left behind");
 
   // Delivery is at-least-once: the next pass sends the same activity again.
   const retried = run(box, fixture(box));
