@@ -6,10 +6,11 @@
 // git repository and a fake OpenCode CLI, and asserts on the filesystem and
 // the payload output. Nothing here talks to a real server.
 //
-// The safety rules under test (dispatch/README.md, "Worktree coordination"):
-// a complete paginated inventory, fail-closed inventory handling, canonical
-// ownership revalidation right before a removal, preservation of dirty,
-// unpushed and live worktrees, and removal without killing or forcing.
+// The safety rules under test (dispatch/README.md, "Session and worktree
+// lifecycle"): a complete paginated inventory with strict cursor and entry
+// validation, fail-closed inventory handling, canonical ownership
+// revalidation right before a removal, preservation of dirty, unpushed and
+// live worktrees, and removal without killing or forcing.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -83,6 +84,54 @@ test("runner fails closed on a malformed session page", (t) => {
 
   assert.ok(fs.existsSync(worktree), "a page without a cursor is not proof of orphanhood");
   assert.match(out, /cleanup skipped: session inventory unavailable: the API returned an incomplete session page/);
+});
+
+test("runner fails closed when cursor.next is missing", (t) => {
+  const box = h.sandbox(t);
+  const worktree = h.addWorktree(box, "issue-cursor-missing");
+  // A terminal page says next is null explicitly; a page without the key is a
+  // truncated response, not the end of the listing.
+  h.setControl(box, { sessions: { "": { data: [h.dispatcher()], cursor: { previous: null } } } });
+
+  const out = run(box);
+
+  assert.ok(fs.existsSync(worktree), "a page without cursor.next is not proof of orphanhood");
+  assert.match(out, /cleanup skipped: session inventory unavailable: the API returned an invalid session cursor/);
+});
+
+test("runner fails closed on an invalid cursor.next", (t) => {
+  for (const next of ["", 42, { page: 2 }]) {
+    const box = h.sandbox(t);
+    const worktree = h.addWorktree(box, "issue-cursor-invalid");
+    h.setControl(box, { sessions: { "": { data: [h.dispatcher()], cursor: { previous: null, next } } } });
+
+    const out = run(box);
+
+    assert.ok(fs.existsSync(worktree), "an invalid cursor is not proof of orphanhood: " + JSON.stringify(next));
+    assert.match(out, /cleanup skipped: session inventory unavailable: the API returned an invalid session cursor/);
+  }
+});
+
+test("runner fails closed on a malformed session entry", (t) => {
+  // An entry without an id or a usable location could hide a worktree owner,
+  // so it invalidates the inventory instead of being skipped.
+  const entries = [
+    null,
+    { id: "ses_no_location" },
+    { id: "", location: { directory: "/srv" } },
+    { id: "ses_bad_location", location: { directory: 42 } },
+    { location: { directory: "/srv" } }
+  ];
+  for (const entry of entries) {
+    const box = h.sandbox(t);
+    const worktree = h.addWorktree(box, "issue-malformed-entry");
+    h.setControl(box, { sessions: { "": { data: [h.dispatcher(), entry] } } });
+
+    const out = run(box);
+
+    assert.ok(fs.existsSync(worktree), "a malformed entry is not proof of orphanhood: " + JSON.stringify(entry));
+    assert.match(out, /cleanup skipped: session inventory unavailable: the API returned a malformed session entry/);
+  }
 });
 
 test("runner fails closed when the inventory lacks the dispatcher session", (t) => {
