@@ -71,11 +71,14 @@ releases the locks when the holder exits; there is no stale-lock takeover.
 
 At the start of a pass, the runner lists sessions, cleans orphan worktrees
 under its managed roots and removes inactive dispatcher-owned ticket sessions
-older than seven days. The current cleanup implementation uses the returned
-session listing without cursor pagination, kills processes whose working
-directory is inside an orphan worktree, retains dirty worktrees and force-removes
-clean ones. This is not a guarantee that unpushed commits or live processes
-are preserved.
+older than seven days. Cleanup reads the complete cursor-paginated session
+inventory and fails closed on a failed or malformed page, an invalid cursor or
+a malformed session entry; a complete listing without the dispatcher session is
+treated the same way. Ownership is compared on canonical (`realpath`)
+directories and revalidated right before a removal. A worktree that is dirty,
+has unpushed commits or has live processes inside it is kept - processes are
+never killed - and removal uses `git worktree remove` without `--force`, so git
+itself refuses a worktree that changed after the check.
 
 The nudger does not clean worktrees. It considers recently stopped ticket
 sessions (within two hours), checks recent messages for evidence of work or an
