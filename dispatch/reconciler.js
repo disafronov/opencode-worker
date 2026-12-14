@@ -59,19 +59,10 @@ function defaultModel() {
   }
 }
 
-// The dispatcher only copies and runs a command, so it uses the cheapest
-// configured model: the one the title agent uses. It is resolved from the
-// server config instead of being hardcoded here.
-function titleModel() {
-  try {
-    const res = api("get", "/api/agent");
-    const title = (res && res.data || []).find((agent) => agent.id === "title");
-    return title && title.model ? title.model : null;
-  } catch (err) {
-    log("title model lookup failed: " + (err.message || err));
-    return null;
-  }
-}
+// The dispatcher session is also the operations console: it receives errors
+// and investigates them, so it runs on the deployment default model - one
+// model knob for every started session and the console, resolved from config.
+
 
 // The dispatcher session is the anchor every poller automation sends to.
 function ensureSession() {
@@ -88,7 +79,7 @@ function ensureSession() {
         api("post", "/api/session/" + SESSION_ID + "/agent", { agent: SESSION_AGENT });
         ok = false;
       }
-      const desired = titleModel() || defaultModel();
+      const desired = defaultModel();
       const current = session.model;
       if (desired && (!current || current.id !== desired.id || current.providerID !== desired.providerID)) {
         log("session model differs; setting " + desired.providerID + "/" + desired.id);
@@ -110,7 +101,7 @@ function ensureSession() {
   const body = {
     id: SESSION_ID,
     title: SESSION_TITLE,
-    model: titleModel() || defaultModel(),
+    model: defaultModel(),
     location: { directory: SESSION_DIRECTORY }
   };
   if (SESSION_AGENT) body.agent = SESSION_AGENT;
@@ -185,7 +176,22 @@ function ensureAutomation(file) {
   log(file + ": automation ok (" + keep.id + ")");
 }
 
+// A one-shot rebuild, invoked manually in the container:
+//   node /dispatch/reconciler.js --rebuild-session
+// The automations stay anchored to the same session id, so they survive it.
+const REBUILD_SESSION = process.argv.includes("--rebuild-session");
+
 try {
+  if (REBUILD_SESSION) {
+    try {
+      api("delete", "/api/session/" + SESSION_ID);
+      log("session deleted for rebuild: " + SESSION_ID);
+    } catch (err) {
+      log("session delete failed (continuing): " + (err.message || err));
+    }
+    ensureSession();
+    return;
+  }
   ensureSession();
   for (const file of payloadFiles()) ensureAutomation(file);
 } catch (err) {
