@@ -5,7 +5,7 @@ one OpenCode automation per integration service (GitHub now, GitLab later).
 Every poller feeds the same dispatcher, which fans work out into full sessions
 through `fanout.js`.
 
-The `dispatch-reconciler` compose service runs `reconcile.sh` in a loop. Each
+The `reconciler` compose service runs `reconcile.sh` in a loop. Each
 pass:
 
 1. Ensures the dispatcher session (`ses_integration_dispatcher`, agent
