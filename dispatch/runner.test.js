@@ -32,6 +32,23 @@ const data = endpoint === "/api/experimental/automation" ? [] : {};
 process.stdout.write(JSON.stringify({ data }));
 `;
 
+// Preload that makes the runner's abstract-socket bind fail with a code other
+// than EADDRINUSE. An oversized abstract name is not a reliable error (Node or
+// the kernel may truncate it and bind successfully), so the failure is injected
+// deterministically instead.
+const BIND_FAULT = `"use strict";
+const net = require("node:net");
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+  const options = args[0];
+  if (options && typeof options === "object" && typeof options.path === "string" && options.path.charCodeAt(0) === 0) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("injected bind failure"), { code: "EACCES" })));
+    return this;
+  }
+  return listen.apply(this, args);
+};
+`;
+
 // The runner source as deployed: the shell action is a RUNNER_EOF heredoc.
 function runnerSource() {
   const payload = JSON.parse(fs.readFileSync(path.join(HERE, "runner.automation.json"), "utf8"));
@@ -65,9 +82,10 @@ function sandbox(t) {
   return box;
 }
 
-// Start one runner pass; every API call of the stub takes delayMs.
-function startRunner(box, delayMs) {
-  const child = spawn(process.execPath, [box.runner], {
+// Start one runner pass; every API call of the stub takes delayMs. nodeArgs
+// are inserted before the runner script (used for fault injection).
+function startRunner(box, delayMs, nodeArgs = []) {
+  const child = spawn(process.execPath, [...nodeArgs, box.runner], {
     env: {
       ...process.env,
       PATH: box.bin + path.delimiter + process.env.PATH,
@@ -159,10 +177,11 @@ test("an abruptly terminated owner does not wedge the lock", async (t) => {
 
 test("a lock error is not treated as a free lock", async (t) => {
   const box = sandbox(t);
-  // Abstract socket names are limited; an oversized name makes bind fail.
-  box.lockName = "x".repeat(300);
-  const runner = startRunner(box, 0);
+  const fault = path.join(box.dir, "bind-fault.js");
+  fs.writeFileSync(fault, BIND_FAULT);
+  const runner = startRunner(box, 0, ["--require", fault]);
   const result = await runner.done;
   assert.notEqual(result.code, 0, "the pass must fail instead of running unlocked");
+  assert.match(result.stderr, /runner lock failed/);
   assert.equal(calls(box).length, 0, "the pass ran without a lock");
 });
