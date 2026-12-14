@@ -148,7 +148,8 @@ function ensureAutomation(file) {
     api("delete", "/api/experimental/automation/" + extra.id);
   }
 
-  if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code) {
+  const sameTrigger = JSON.stringify(keep.trigger) === JSON.stringify(desired.trigger);
+  if (keep.sessionID !== SESSION_ID || keep.action.code !== desired.action.code || !sameTrigger) {
     log(file + ": automation " + keep.id + " differs; replacing (state carried over as seed)");
     // The live state is the truth; a not-yet-run automation still carries its
     // bootstrap seed in args, and dropping it would re-wake handled items.
