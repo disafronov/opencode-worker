@@ -15,6 +15,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
+const { isolate } = require("./helpers");
+
 // The payload lives in the parent directory; the tests live here.
 const HERE = path.join(__dirname, "..");
 
@@ -65,7 +67,6 @@ function sandbox(t) {
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "opencode"), STUB, { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, "runner.js"), runnerSource());
   const box = {
     dir,
     bin,
@@ -74,6 +75,16 @@ function sandbox(t) {
     lockName: "opencode-runner-test-" + path.basename(dir),
     children: [],
   };
+  box.state = path.join(dir, "state");
+  box.runnerLock = box.lockName;
+  box.worktreeLock = box.lockName + "-worktree";
+  box.workspace = path.join(dir, "srv");
+  box.worktrees = path.join(dir, "worktrees");
+  fs.mkdirSync(box.workspace, { recursive: true });
+  fs.mkdirSync(box.worktrees, { recursive: true });
+  // The production program is environment-free: the sandbox values are
+  // injected into its text.
+  fs.writeFileSync(path.join(dir, "runner.js"), isolate(runnerSource(), box));
   t.after(() => {
     for (const child of box.children) {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -160,7 +171,7 @@ test("a long-running owner keeps the lock", async (t) => {
   const next = startRunner(box, 0);
   const nextResult = await next.done;
   assert.match(nextResult.stdout, /no poller-\* automation/);
-  assert.equal(calls(box).length, 2);
+  assert.equal(calls(box).length, 4);
 });
 
 test("an abruptly terminated owner does not wedge the lock", async (t) => {
@@ -175,7 +186,7 @@ test("an abruptly terminated owner does not wedge the lock", async (t) => {
   const nextResult = await next.done;
   assert.equal(nextResult.code, 0, nextResult.stderr);
   assert.match(nextResult.stdout, /no poller-\* automation/);
-  assert.equal(calls(box).length, 2);
+  assert.equal(calls(box).length, 3);
 });
 
 test("a lock error is not treated as a free lock", async (t) => {

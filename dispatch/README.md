@@ -5,7 +5,7 @@ one OpenCode automation per integration service (GitHub now, GitLab later).
 Every poller feeds the same dispatcher, which fans work out into full sessions
 through `fanout.js`.
 
-The `reconciler` compose service runs `reconcile.sh` in a loop. Each
+The `reconciler` compose service runs `reconciler.sh` in a loop. Each
 pass:
 
 1. Ensures the dispatcher session (`ses_integration_dispatcher`, agent
@@ -25,8 +25,8 @@ and the reconciler is the only writer.
 
 | File | Purpose |
 |---|---|
-| `reconcile.js` | One reconciliation pass (supports `--dry-run`). |
-| `reconcile.sh` | Loop: one pass, then sleep `RECONCILE_INTERVAL` (default 300s). |
+| `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
+| `reconciler.sh` | Loop: one pass, then sleep `RECONCILE_INTERVAL` (default 300s). |
 | `poller-github.automation.json` | GitHub work poller: turns activity into the queue. |
 | `runner.automation.json` | Drains the queue: one session per pending activity, in a worktree. |
 | `supervisor.automation.json` | Nudges stalled sessions and cleans orphan worktrees. |
@@ -86,8 +86,8 @@ run in a temporary sandbox with a fake `opencode` CLI.
 
 ```sh
 node --test dispatch/test/
-OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js --dry-run
-OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconcile.js
+OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --dry-run
+OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js
 ```
 
 The tests extract the automation code from the payloads, so they cover

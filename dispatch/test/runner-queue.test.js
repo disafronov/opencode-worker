@@ -15,6 +15,7 @@ const test = require("node:test");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PAYLOAD = JSON.parse(fs.readFileSync(path.join(ROOT, "dispatch", "runner.automation.json"), "utf8"));
+const { isolate } = require("./helpers");
 
 // Minimal stand-in for the opencode CLI: it answers the endpoints the runner
 // uses from a JSON fixture and records every call in a JSON-lines file.
@@ -73,11 +74,15 @@ function sandbox() {
     state: path.join(dir, "state"),
     bin: path.join(dir, "bin"),
     work: path.join(dir, "work"),
+    workspace: path.join(dir, "srv"),
+    worktrees: path.join(dir, "worktrees"),
     ledger: path.join(dir, "state", "runner.json"),
     calls: path.join(dir, "calls.jsonl"),
-    fixture: path.join(dir, "fixture.json")
+    fixture: path.join(dir, "fixture.json"),
+    runnerLock: "runner-queue-" + path.basename(dir) + "-runner",
+    worktreeLock: "runner-queue-" + path.basename(dir) + "-worktree"
   };
-  for (const sub of [box.state, box.bin, box.work]) fs.mkdirSync(sub);
+  for (const sub of [box.state, box.bin, box.work, box.workspace, box.worktrees]) fs.mkdirSync(sub);
   fs.writeFileSync(path.join(box.bin, "opencode"), FAKE_CLI, { mode: 0o755 });
   return box;
 }
@@ -129,7 +134,7 @@ function run(box, payload, options) {
   }
   fs.writeFileSync(box.fixture, JSON.stringify(payload));
   fs.writeFileSync(box.calls, "");
-  const result = spawnSync("bash", ["-c", PAYLOAD.action.command], {
+  const result = spawnSync("bash", ["-c", isolate(PAYLOAD.action.command, box)], {
     encoding: "utf8",
     env: Object.assign({}, process.env, {
       PATH: box.bin + ":" + process.env.PATH,

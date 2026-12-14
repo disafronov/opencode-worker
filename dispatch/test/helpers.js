@@ -33,6 +33,32 @@ function loadSource(file, marker) {
   return match[1];
 }
 
+// The production programs are environment-free (the automation environment
+// guard forbids env lookups in the embedded command), so the sandbox values
+// are injected into the extracted source text instead of through process.env.
+function isolate(source, box) {
+  if (box.workspace) source = source.replace('collectRepos("/srv"', "collectRepos(" + JSON.stringify(box.workspace));
+  if (box.state) source = source.replace('const STATE_DIR = "/home/node/.local/state";', "const STATE_DIR = " + JSON.stringify(box.state) + ";");
+  if (box.worktrees) {
+    source = source
+      .replace(
+        'const WORKTREE_ROOT = "/home/node/.local/share/opencode/worktree/dispatch";',
+        "const WORKTREE_ROOT = " + JSON.stringify(box.worktrees) + ";"
+      )
+      .replace(
+        'const WORKTREE_ROOTS = ["/home/node/.local/share/opencode/worktree/", "/tmp/opencode/worktrees/"];',
+        "const WORKTREE_ROOTS = [" + JSON.stringify(box.worktrees) + "];"
+      );
+  }
+  if (box.runnerLock) {
+    source = source.replace('const LOCK_NAME = "\\0opencode-runner-lock";', "const LOCK_NAME = " + JSON.stringify("\0" + box.runnerLock) + ";");
+  }
+  if (box.worktreeLock) {
+    source = source.replace('const WORKTREE_LOCK_NAME = "\\0opencode-worktree-lock";', "const WORKTREE_LOCK_NAME = " + JSON.stringify("\0" + box.worktreeLock) + ";");
+  }
+  return source;
+}
+
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
@@ -156,7 +182,7 @@ function env(box, extra) {
 
 // Run an automation payload exactly as the runtime would.
 function run(box, command, extra) {
-  return execFileSync("sh", ["-c", command], {
+  return execFileSync("sh", ["-c", isolate(command, box)], {
     cwd: box.root,
     env: { ...process.env, ...env(box, extra) },
     encoding: "utf8",
@@ -167,7 +193,7 @@ function run(box, command, extra) {
 // keep it inside the critical section (delay) or kill it abruptly.
 function start(box, file, marker, extra) {
   const script = path.join(box.root, marker + "-" + Math.random().toString(16).slice(2) + ".js");
-  fs.writeFileSync(script, loadSource(file, marker));
+  fs.writeFileSync(script, isolate(loadSource(file, marker), box));
   const child = spawn(process.execPath, [script], {
     cwd: box.root,
     env: { ...process.env, ...env(box, extra) },
@@ -240,6 +266,7 @@ module.exports = {
   isLockHeld,
   loadCommand,
   loadSource,
+  isolate,
   ownerSession,
   run,
   sandbox,
