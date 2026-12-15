@@ -86,11 +86,13 @@ is retried instead of being marked as reported.
 | File | Purpose |
 |---|---|
 | `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
-| `reconciler.test.js` | Regression tests for the system session configuration and convergence. |
 | `poller-github.automation.json` | GitHub work poller: turns activity into the queue; accepts trusted invitations and processes notifications when those backends are available. |
 | `runner.automation.json` | Queue delivery, session and worktree lifecycle. |
 | `nudger.automation.json` | Detects and nudges potentially unfinished sessions. |
-| `test/` | Deterministic regression tests (`node --test dispatch/ test/`). |
+
+These are vendored artifacts from the upstream source repository
+(`github-work-poller`): see `VENDORED.md` at the repository root. The code,
+tests, harnesses and generators are developed there, not here.
 
 ## Queue and delivery
 
@@ -124,9 +126,11 @@ being silently replaced.
 
 ## Updating a poller
 
-The automation payloads are deployment artifacts: regenerate them in the
-poller repository (`make payload`) and copy them here. The reconciler picks
-the change up on its next pass and reseeds the automation from its live state.
+The automation payloads are deployment artifacts: develop and test them in the
+upstream source repository (`github-work-poller`, `make test`), regenerate them
+there (`make payload`) and copy the finished files here. Update
+`VENDORED.md` with the upstream commit. The reconciler picks the change up on
+its next pass and reseeds the automation from its live state.
 
 ## Session and worktree lifecycle
 
@@ -159,15 +163,15 @@ OpenCode runtime.
 
 ## Test
 
+The automation tests (payload regression, poller harness, worktree and lock
+coordination, reconciler convergence) live upstream in `github-work-poller`;
+this repository has no automation test suite. Manual checks of a running
+deployment:
+
 ```sh
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --dry-run
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --once
-node --test dispatch/ test/
 ```
-
-The payload test suite lives in the source repository (`github-work-poller`,
-`make test`): it extracts the automation code from the payloads, so it covers
-exactly what is deployed.
 
 The GitHub poller registers its core tools by default. Set
 `DISPATCH_GITHUB_INVITATIONS=1` when OpenCode exposes the `github-extra`

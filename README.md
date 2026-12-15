@@ -110,10 +110,6 @@ outside this isolation model.
 
 ## Verification
 
-```sh
-node --test dispatch/ test/
-```
-
 `test/topology.sh` checks the boundaries on real containers: exact network
 membership, DNS and direct-IP reachability in both directions (including
 Kleidophoros against the github-extra backend), published ports, reconciler
@@ -233,18 +229,14 @@ The old `<project>_default` network is unused afterwards; remove it with
 
 ### OpenAPI subset
 
-`github-extra/openapi.json` is generated from the official
+`github-extra/openapi.json` is derived from the official
 [github/rest-api-description](https://github.com/github/rest-api-description)
-at a pinned commit. Regenerate and review it after updating the pin:
-
-```sh
-node github-extra/derive-spec.js
-```
-
-The script keeps only the two operations, inlines parameter references (the
-server does not resolve `#/components/parameters/...`) and copies every
-transitively referenced schema, response and header. `test/github-extra.test.js`
-guards the result.
+at a pinned commit. It is a vendored artifact: the generator and its tests
+live in the upstream source repository (`github-work-poller`), and the
+provenance is recorded in `VENDORED.md`. The spec keeps only the two
+operations, inlines parameter references (the server does not resolve
+`#/components/parameters/...`) and copies every transitively referenced
+schema, response and header.
 
 ### Limitations
 
