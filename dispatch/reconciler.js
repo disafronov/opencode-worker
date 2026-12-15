@@ -200,7 +200,7 @@ async function ensureAutomation(file) {
     // Create the replacement first: when the API rejects it, the working
     // automation must survive (a delete-first order emptied the project once).
     const created = await api("post", "/api/experimental/automation", seeded);
-    if (!created) throw new Error("replacement was not created; keeping " + keep.id);
+    if (!created) throw new Error("replacement was not created; the current automation is kept");
     await api("delete", "/api/experimental/automation/" + keep.id);
     return;
   }
