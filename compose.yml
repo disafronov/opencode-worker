@@ -53,12 +53,7 @@ services:
   reconciler:
     # No OpenCode runtime: the reconciler talks plain HTTP to the API. The
     # image ships the reconciler and the automation payloads.
-    #
-    # Pinned to the digest of the upstream PR image
-    # (disafronov/opencode-reconciler#2). Replace it with the released semver
-    # tag, ghcr.io/disafronov/opencode-reconciler:<version>, once the upstream
-    # change is merged and released.
-    image: ghcr.io/disafronov/opencode-reconciler@sha256:7503a2397195437974c30ed16110c7e0fd8880488173c49cd070e95cd1fda6ad
+    image: ghcr.io/disafronov/opencode-reconciler:1.0.0
     user: node
     restart: always
     init: true
