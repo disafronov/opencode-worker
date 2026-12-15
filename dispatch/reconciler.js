@@ -54,6 +54,26 @@ async function api(method, path, payload) {
   return text ? JSON.parse(text) : null;
 }
 
+// Deployment parameters are written as {{NAME:default}} in the payload
+// templates; the container environment may override them. An unknown name is
+// an error, never an empty string.
+function render(value) {
+  if (typeof value === "string") {
+    return value.replace(/\{\{([A-Z0-9_]+)(?::([^}]*))?\}\}/g, (match, name, fallback) => {
+      const fromEnv = process.env[name];
+      if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+      if (fallback !== undefined) return fallback;
+      throw new Error("unknown parameter " + name);
+    });
+  }
+  if (Array.isArray(value)) return value.map(render);
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) value[key] = render(value[key]);
+    return value;
+  }
+  return value;
+}
+
 function isNotFound(err) {
   const text = String(err && err.message ? err.message : err);
   return text.indexOf("404") !== -1 || text.indexOf("NotFound") !== -1;
@@ -131,7 +151,7 @@ function payloadFiles() {
 }
 
 async function ensureAutomation(file) {
-  const desired = JSON.parse(fs.readFileSync(DISPATCH_DIR + "/" + file, "utf8"));
+  const desired = render(JSON.parse(fs.readFileSync(DISPATCH_DIR + "/" + file, "utf8")));
   desired.sessionID = SESSION_ID;
   if (desired.name === "poller-github" && desired.action.type === "code") {
     for (const feature of ["GITHUB_INVITATIONS", "GITHUB_NOTIFICATIONS"]) {
