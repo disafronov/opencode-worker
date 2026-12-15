@@ -1,6 +1,6 @@
 # Integration dispatch
 
-Desired-state bundle for the integration worker: one dispatcher session and three
+Desired-state bundle for the integration worker: one system session and three
 native OpenCode automations, managed externally through the OpenCode CLI/API.
 No dispatcher plugin is required.
 
@@ -8,7 +8,7 @@ No dispatcher plugin is required.
 
 | Component | Interval | Purpose |
 |---|---|---|
-| Reconciler | 10 seconds (`RECONCILE_INTERVAL`; same default in `reconciler.js`) | Converges the dispatcher session and automation definitions. |
+| Reconciler | 10 seconds (`RECONCILE_INTERVAL`; same default in `reconciler.js`) | Converges the system session and automation definitions. |
 | GitHub poller | 5 minutes | Detects GitHub activity and queues work. |
 | Runner | 1 minute | Delivers queued work, provisions worktrees and performs cleanup. |
 | Nudger | 10 minutes | Nudges recently stopped ticket sessions without a detected result or conclusion. |
@@ -18,11 +18,12 @@ native OpenCode automations.
 
 Each reconciliation pass:
 
-1. Ensures the dispatcher session (`ses_dispatcher` by default, agent `build`)
-   exists and converges its agent, model and directory to the configured
-   values. A session moved to another project is moved back to
-   `DISPATCHER_DIRECTORY` (`/srv` by default) with a `steer` delivery: the move
-   lands on the next safe step boundary, never mid-execution.
+1. Ensures the system session (`ses_system` by default, title
+   `System Session (DO NOT TOUCH)`, agent `build`) exists and converges its
+   title, agent, model and directory to the configured values. A session moved
+   to another project is moved back to `SYSTEM_SESSION_DIRECTORY` (`/srv` by
+   default) with a `steer` delivery: the move lands on the next safe step
+   boundary, never mid-execution.
 2. For each automation payload:
    - creates it when missing;
    - deletes duplicates with the same name;
@@ -34,15 +35,38 @@ Each reconciliation pass:
 The bundle defines the desired automations; the reconciler does not prune
 automations whose payload files have been removed.
 
+## System session
+
+The session is the execution context for the automations, so the reconciler
+owns its identity and keeps it marked as untouchable. All four values have a
+self-contained default in `reconciler.js` and can be overridden through the
+reconciler environment file (`.reconciler.env`); none of them is required:
+
+| Variable | Default |
+|---|---|
+| `SYSTEM_SESSION_ID` | `ses_system` |
+| `SYSTEM_SESSION_TITLE` | `System Session (DO NOT TOUCH)` |
+| `SYSTEM_SESSION_AGENT` | `build` |
+| `SYSTEM_SESSION_DIRECTORY` | `/srv` |
+
+Compose defines none of them, so the defaults apply unless the env file sets
+an override. The title is converged through `PATCH /api/session/{id}`; the
+agent, model and directory use their dedicated endpoints.
+
+After upgrading from the old dispatcher identity, the old `ses_dispatcher`
+session may remain in the workspace: it is neither migrated nor deleted. The
+reconciler manages only the system session.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `reconciler.js` | One reconciliation pass (supports `--dry-run`). |
+| `reconciler.test.js` | Regression tests for the system session configuration and convergence. |
 | `poller-github.automation.json` | GitHub work poller: turns activity into the queue; accepts trusted invitations and processes notifications when those backends are available. |
 | `runner.automation.json` | Queue delivery, session and worktree lifecycle. |
 | `nudger.automation.json` | Detects and nudges potentially unfinished sessions. |
-| `test/` | Deterministic regression tests (`node --test dispatch/test/`). |
+| `test/` | Deterministic regression tests (`node --test dispatch/ test/`). |
 
 ## Queue and delivery
 
@@ -90,7 +114,7 @@ At the start of a pass, the runner lists sessions, cleans orphan worktrees
 under its managed roots and removes inactive dispatcher-owned ticket sessions
 older than seven days. Cleanup reads the complete cursor-paginated session
 inventory and fails closed on a failed or malformed page, an invalid cursor or
-a malformed session entry; a complete listing without the dispatcher session is
+a malformed session entry; a complete listing without the system session is
 treated the same way. Ownership is compared on canonical (`realpath`)
 directories and revalidated right before a removal. A worktree that is dirty,
 has unpushed commits or has live processes inside it is kept - processes are
