@@ -57,6 +57,22 @@ After upgrading from the old dispatcher identity, the old `ses_dispatcher`
 session may remain in the workspace: it is neither migrated nor deleted. The
 reconciler manages only the system session.
 
+## Failure reporting
+
+The system session is the self-diagnosis console. Every automation aggregates
+genuine failures during a pass and hands over one actionable prompt with the
+automation name, the failing operation, sanitized diagnostic context and an
+instruction to investigate and fix or report. Expected conditions (lock
+contention, backoff retries, normal skips) are only logged.
+
+Runner and Nudger post the prompt through the OpenCode API and record a failure
+fingerprint (`runner-reports.json`, `nudger-reports.json` in
+`$DISPATCH_STATE_DIR`) only after the delivery succeeded. A report whose
+delivery failed is retried on the next pass, and identical failures are
+deduplicated. The GitHub poller is a code automation: it returns the aggregated
+prompt through `send`, the runtime-owned delivery channel, and keeps its
+fingerprints in the automation state.
+
 ## Files
 
 | File | Purpose |
@@ -138,6 +154,7 @@ OpenCode runtime.
 ```sh
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --dry-run
 OPENCODE_SERVER=http://127.0.0.1:4096 node dispatch/reconciler.js --once
+node --test dispatch/ test/
 ```
 
 The payload test suite lives in the source repository (`github-work-poller`,
