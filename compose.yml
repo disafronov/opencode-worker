@@ -73,7 +73,7 @@ services:
 
     environment:
       OPENCODE_SERVER: http://opencode:4096
-      RECONCILE_INTERVAL: "60"
+      RECONCILE_INTERVAL: "10"
       # Required identity, validated by Compose interpolation like a password:
       # `docker compose` refuses to start without them.
       BOT_LOGIN: ${BOT_LOGIN:?}

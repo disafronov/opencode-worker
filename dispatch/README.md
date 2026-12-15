@@ -8,7 +8,7 @@ No dispatcher plugin is required.
 
 | Component | Interval | Purpose |
 |---|---|---|
-| Reconciler | 60 seconds in Compose (300 seconds script fallback) | Converges the dispatcher session and automation definitions. |
+| Reconciler | 10 seconds (`RECONCILE_INTERVAL`; same default in `reconciler.js`) | Converges the dispatcher session and automation definitions. |
 | GitHub poller | 5 minutes | Detects GitHub activity and queues work. |
 | Runner | 1 minute | Delivers queued work, provisions worktrees and performs cleanup. |
 | Nudger | 10 minutes | Nudges recently stopped ticket sessions without a detected result or conclusion. |
@@ -19,7 +19,10 @@ native OpenCode automations.
 Each reconciliation pass:
 
 1. Ensures the dispatcher session (`ses_dispatcher` by default, agent `build`)
-   exists and converges its agent and model to the configured values.
+   exists and converges its agent, model and directory to the configured
+   values. A session moved to another project is moved back to
+   `DISPATCHER_DIRECTORY` (`/srv` by default) with a `steer` delivery: the move
+   lands on the next safe step boundary, never mid-execution.
 2. For each automation payload:
    - creates it when missing;
    - deletes duplicates with the same name;
