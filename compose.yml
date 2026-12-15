@@ -51,8 +51,9 @@ services:
       - "host.docker.internal:host-gateway"
 
   reconciler:
-    # No OpenCode runtime: the reconciler talks plain HTTP to the API.
-    image: node:24.24-alpine3.25
+    # No OpenCode runtime: the reconciler talks plain HTTP to the API. The
+    # image ships the reconciler and the automation payloads.
+    image: ghcr.io/disafronov/opencode-reconciler:1.0.0
     user: node
     restart: always
     init: true
@@ -61,8 +62,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-
-    entrypoint: ["node", "/dispatch/reconciler.js"]
 
     # Only the OpenCode connection and its server password: the reconciler
     # must not receive provider keys, MCP credentials or any other secret
@@ -81,14 +80,6 @@ services:
       MAINTAINER_LOGIN: ${MAINTAINER_LOGIN:?}
       DISPATCH_GITHUB_INVITATIONS: ${DISPATCH_GITHUB_INVITATIONS:-0}
       DISPATCH_GITHUB_NOTIFICATIONS: ${DISPATCH_GITHUB_NOTIFICATIONS:-0}
-
-    volumes:
-      - type: bind
-        source: ./dispatch
-        target: /dispatch
-        read_only: true
-        bind:
-          create_host_path: false
 
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777

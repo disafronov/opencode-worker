@@ -5,7 +5,9 @@ Docker Compose deployment for an OpenCode worker environment.
 ## Services
 
 - `opencode` — OpenCode runtime (`ghcr.io/disafronov/opencode-runtime:2.1.1`)
-- `reconciler` — keeps the system session and poller automations alive (see `dispatch/README.md`)
+- `reconciler` — keeps the system session and poller automations alive
+  (`ghcr.io/disafronov/opencode-reconciler`; sources and tests live in
+  [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler))
 - `code-server` — browser-based editor (`codercom/code-server:4.149.1`)
 - `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.2`)
 - `github-extra` — optional GitHub invitation MCP backend
@@ -110,9 +112,9 @@ outside this isolation model.
 
 ## Verification
 
-```sh
-node --test dispatch/ test/
-```
+The automation sources, payloads and their regression tests live in
+[disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler);
+this repository verifies the deployment.
 
 `test/topology.sh` checks the boundaries on real containers: exact network
 membership, DNS and direct-IP reachability in both directions (including
@@ -233,17 +235,16 @@ The old `<project>_default` network is unused afterwards; remove it with
 
 ### OpenAPI subset
 
-`github-extra/openapi.json` is generated from the official
+`github-extra/openapi.json` is generated in
+[disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler)
+from the official
 [github/rest-api-description](https://github.com/github/rest-api-description)
-at a pinned commit. Regenerate and review it after updating the pin:
+at a pinned commit, and vendored here as a deployment artifact. Regenerate and
+review it upstream after updating the pin; do not edit the vendored copy.
 
-```sh
-node github-extra/derive-spec.js
-```
-
-The script keeps only the two operations, inlines parameter references (the
+The generator keeps only the two operations, inlines parameter references (the
 server does not resolve `#/components/parameters/...`) and copies every
-transitively referenced schema, response and header. `test/github-extra.test.js`
+transitively referenced schema, response and header. The upstream contract test
 guards the result.
 
 ### Limitations
