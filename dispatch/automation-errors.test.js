@@ -211,6 +211,63 @@ test("runner stays quiet on a healthy pass", () => {
 // Runner
 // ---------------------------------------------------------------------------
 
+// Runs one runner pass with one queued pending item; sessionLookup decides how
+// the ticket session lookup answers.
+function runPendingRunner(sessionLookup) {
+  const files = new Map([["/srv/github.com/owner/repo/.git", ""]]);
+  const base = runnerApi({
+    "get /api/experimental/automation": () => ({
+      data: [
+        {
+          name: "poller-github",
+          state: {
+            pending: [
+              {
+                stamp: "stamp-1",
+                key: "owner/repo#17",
+                title: "owner/repo#17: fix it",
+                text: "fix it",
+                number: 17,
+                repo: "owner/repo",
+                url: "https://github.com/owner/repo/issues/17",
+                directory: "/srv/github.com/owner/repo"
+              }
+            ]
+          }
+        }
+      ]
+    }),
+    "post /api/session": () => ({ data: { id: "ses_new" } }),
+    "post /api/session/ses_new/prompt": () => null
+  });
+  const api = (method, endpoint, payload) => {
+    if (method === "get" && endpoint.indexOf("/api/session/ses_github_") === 0) return sessionLookup(endpoint);
+    return base(method, endpoint, payload);
+  };
+  return runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, api);
+}
+
+test("runner does not report a missing pending session", () => {
+  const { calls } = runPendingRunner((endpoint) => {
+    throw new Error("Command failed: opencode --server http://server api get " + endpoint + " HTTP 404 Not Found");
+  });
+
+  assert.deepEqual(reportPrompts(calls), [], "a session that does not exist yet is not a failure");
+  assert.ok(calls.some((call) => call.method === "post" && call.endpoint === "/api/session"), "the session is provisioned");
+  assert.ok(calls.some((call) => call.method === "post" && call.endpoint === "/api/session/ses_new/prompt"), "the work is delivered");
+});
+
+test("runner still reports a genuine pending session lookup failure", () => {
+  const { calls } = runPendingRunner(() => {
+    throw new Error("Command failed: opencode --server http://server api get /api/session/x HTTP 500 Internal Server Error");
+  });
+
+  const prompts = reportPrompts(calls);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].payload.text, /look up pending session/);
+  assert.match(prompts[0].payload.text, /500/);
+});
+
 test("runner reports a formerly log-only cleanup failure", () => {
   const files = new Map();
   const api = runnerApi({
