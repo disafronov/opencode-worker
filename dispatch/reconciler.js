@@ -9,14 +9,16 @@
 // Every pass is idempotent: it creates what is missing, deletes duplicates,
 // replaces an automation whose code or session changed (carrying the live
 // state over as the bootstrap seed) and resumes a paused one. It never edits
-// an existing session, and it never crashes on a missing server: the caller
-// retries on the next interval.
+// an existing session's content, only converges its agent, model and
+// directory, and it never crashes on a missing server: the caller retries on
+// the next interval.
 //
 // It talks plain HTTP to the OpenCode API (Basic auth with OPENCODE_PASSWORD),
 // so the container needs no OpenCode runtime - only node.
 "use strict";
 
 const fs = require("node:fs");
+const path = require("node:path");
 
 const SERVER = process.env.OPENCODE_SERVER || "http://127.0.0.1:4096";
 // Any user name works with Basic auth; the password is the server password.
@@ -114,6 +116,19 @@ async function ensureSession() {
       if (desired && (!current || current.id !== desired.id || current.providerID !== desired.providerID)) {
         log("session model differs; setting " + desired.providerID + "/" + desired.id);
         await api("post", "/api/session/" + SESSION_ID + "/model", { model: desired });
+        ok = false;
+      }
+      // The session belongs to the deployment directory: one moved to another
+      // project is moved back on the next pass. A failed move is logged and
+      // retried, it does not block the automation reconciliation.
+      const currentDirectory = session.location && session.location.directory;
+      if (typeof currentDirectory === "string" && path.resolve(currentDirectory) !== path.resolve(SESSION_DIRECTORY)) {
+        log("session directory is " + currentDirectory + "; moving to " + SESSION_DIRECTORY);
+        try {
+          await api("post", "/api/session/" + SESSION_ID + "/move", { directory: SESSION_DIRECTORY });
+        } catch (err) {
+          console.error("session move failed: " + (err.message || err));
+        }
         ok = false;
       }
       if (ok) log("session ok: " + SESSION_ID);

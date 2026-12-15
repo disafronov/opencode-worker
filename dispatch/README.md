@@ -19,7 +19,9 @@ native OpenCode automations.
 Each reconciliation pass:
 
 1. Ensures the dispatcher session (`ses_dispatcher` by default, agent `build`)
-   exists and converges its agent and model to the configured values.
+   exists and converges its agent, model and directory to the configured
+   values. A session moved to another project is moved back to
+   `DISPATCHER_DIRECTORY` (`/srv` by default).
 2. For each automation payload:
    - creates it when missing;
    - deletes duplicates with the same name;
