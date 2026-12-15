@@ -76,9 +76,9 @@ services:
       RECONCILE_INTERVAL: "60"
       # Required identity, validated by Compose interpolation like a password:
       # `docker compose` refuses to start without them.
-      BOT_LOGIN: ${BOT_LOGIN:?BOT_LOGIN is required}
-      BOT_EMAIL: ${BOT_EMAIL:?BOT_EMAIL is required}
-      MAINTAINER_LOGIN: ${MAINTAINER_LOGIN:?MAINTAINER_LOGIN is required}
+      BOT_LOGIN: ${BOT_LOGIN:?}
+      BOT_EMAIL: ${BOT_EMAIL:?}
+      MAINTAINER_LOGIN: ${MAINTAINER_LOGIN:?}
       DISPATCH_GITHUB_INVITATIONS: ${DISPATCH_GITHUB_INVITATIONS:-0}
       DISPATCH_GITHUB_NOTIFICATIONS: ${DISPATCH_GITHUB_NOTIFICATIONS:-0}
 
