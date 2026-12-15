@@ -59,19 +59,24 @@ reconciler manages only the system session.
 
 ## Failure reporting
 
-The system session is the self-diagnosis console. Every automation aggregates
-genuine failures during a pass and hands over one actionable prompt with the
-automation name, the failing operation, sanitized diagnostic context and an
-instruction to investigate and fix or report. Expected conditions (lock
+The system session is the self-diagnosis console. Each automation reports its
+own genuine failures directly: one actionable notification per distinct
+failure, with the automation name, the failing operation, sanitized diagnostic
+context and an instruction to investigate and fix or report. There is no
+central collector and no cross-automation reporting. Expected conditions (lock
 contention, backoff retries, normal skips) are only logged.
 
-Runner and Nudger post the prompt through the OpenCode API and record a failure
-fingerprint (`runner-reports.json`, `nudger-reports.json` in
-`$DISPATCH_STATE_DIR`) only after the delivery succeeded. A report whose
-delivery failed is retried on the next pass, and identical failures are
-deduplicated. The GitHub poller is a code automation: it returns the aggregated
-prompt through `send`, the runtime-owned delivery channel, and keeps its
-fingerprints in the automation state.
+Runner and Nudger post each notification through the OpenCode API and record
+its fingerprint (`runner-reports.json`, `nudger-reports.json` in
+`$DISPATCH_STATE_DIR`) only after the delivery succeeded. An undelivered
+notification stays unmarked and is retried on the next pass; identical
+failures are deduplicated.
+
+The GitHub poller is a code automation: a run returns at most one `send`, so
+distinct failures are queued in the automation state and handed off one per
+run. The runtime commits the state only after the handoff is durable, so an
+undelivered notification stays queued and is retried instead of being marked
+as reported.
 
 ## Files
 

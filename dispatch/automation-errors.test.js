@@ -222,13 +222,36 @@ test("runner reports a formerly log-only cleanup failure", () => {
 
   const prompts = reportPrompts(calls);
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0].payload.text, /runner automation failure\(s\)/);
+  assert.match(prompts[0].payload.text, /runner automation failure:/);
   assert.match(prompts[0].payload.text, /read session inventory for cleanup/);
   assert.match(prompts[0].payload.text, /incomplete session page/);
   assert.equal(prompts[0].payload.resume, true);
 
   const report = JSON.parse(files.get("/state/runner-reports.json"));
   assert.equal(Object.keys(report.notified).length, 1);
+});
+
+test("runner reports each distinct failure independently", () => {
+  const files = new Map();
+  const api = runnerApi({
+    "get /api/session?limit=100": () => ({ data: [] }),
+    "get /api/session": () => ({
+      data: [
+        { id: "ses_system", location: { directory: "/srv" } },
+        { id: "ses_github_old", title: "old", time: { updated: 0 }, location: { directory: "/worktrees/old" } }
+      ]
+    }),
+    "delete /api/session/ses_github_old": () => {
+      throw new Error("remove boom");
+    }
+  });
+  const { calls } = runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, api);
+
+  const prompts = reportPrompts(calls);
+  assert.equal(prompts.length, 2, "one notification per distinct failure");
+  assert.notEqual(prompts[0].payload.text, prompts[1].payload.text);
+  assert.ok(prompts.some((prompt) => /read session inventory for cleanup/.test(prompt.payload.text)));
+  assert.ok(prompts.some((prompt) => /remove stale session/.test(prompt.payload.text)));
 });
 
 test("runner deduplicates an unchanged failure across passes", () => {
@@ -297,9 +320,39 @@ test("nudger reports a nudge that could not be delivered", () => {
 
   const prompts = reportPrompts(calls);
   assert.equal(prompts.length, 1);
-  assert.match(prompts[0].payload.text, /nudger automation failure\(s\)/);
+  assert.match(prompts[0].payload.text, /nudger automation failure:/);
   assert.match(prompts[0].payload.text, /nudge ses_ticket/);
   assert.match(prompts[0].payload.text, /nudge delivery failed/);
+});
+
+test("nudger reports each distinct failure independently", () => {
+  const files = new Map();
+  const api = nudgerApi({
+    "get /api/session": () => ({
+      data: [
+        { id: "ses_ticket_a", title: "owner/repo#1: a", time: { updated: Date.now() } },
+        { id: "ses_ticket_b", title: "owner/repo#2: b", time: { updated: Date.now() } }
+      ]
+    }),
+    "get /api/session/ses_ticket_a/message?limit=20&order=desc": () => ({
+      data: [{ type: "assistant", content: [{ type: "text", text: "still working" }] }]
+    }),
+    "get /api/session/ses_ticket_b/message?limit=20&order=desc": () => ({
+      data: [{ type: "assistant", content: [{ type: "text", text: "still working" }] }]
+    }),
+    "post /api/session/ses_ticket_a/prompt": () => {
+      throw new Error("delivery a failed");
+    },
+    "post /api/session/ses_ticket_b/prompt": () => {
+      throw new Error("delivery b failed");
+    }
+  });
+  const { calls } = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, api);
+
+  const prompts = reportPrompts(calls);
+  assert.equal(prompts.length, 2, "one notification per distinct failure");
+  assert.ok(prompts.some((prompt) => /ses_ticket_a/.test(prompt.payload.text)));
+  assert.ok(prompts.some((prompt) => /ses_ticket_b/.test(prompt.payload.text)));
 });
 
 test("nudger deduplicates an unchanged failure across passes", () => {
@@ -320,7 +373,7 @@ test("nudger retries a report whose delivery failed without a prompt storm", () 
   });
 
   const first = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, failing);
-  assert.equal(reportPrompts(first.calls).length, 1, "one aggregated prompt per pass");
+  assert.equal(reportPrompts(first.calls).length, 1, "the failed nudge delivery is reported once");
   assert.equal(files.has("/state/nudger-reports.json"), false);
 
   const second = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, nudgerApi());
@@ -382,7 +435,7 @@ test("poller reports an invitation listing failure", async () => {
   assert.match(result.send.prompt, /invitations boom/);
 });
 
-test("poller aggregates the notification and search failures in one prompt", async () => {
+test("poller sends one notification per distinct failure across runs", async () => {
   const tools = pollerTools({
     github: Object.assign(pollerTools().github, {
       list_notifications: async () => {
@@ -397,8 +450,14 @@ test("poller aggregates the notification and search failures in one prompt", asy
   const first = await runPoller(tools, null);
   assert.ok(first.result.send);
   assert.match(first.result.send.prompt, /list notifications/);
-  assert.match(first.result.send.prompt, /Dispatch poller error: search boom/);
+  assert.doesNotMatch(first.result.send.prompt, /search issues/);
+  assert.equal(first.result.state.pendingReports.length, 1, "the other failure stays queued");
 
   const second = await runPoller(tools, first.result.state);
-  assert.equal(second.result.send, undefined, "both failures are deduplicated");
+  assert.ok(second.result.send);
+  assert.match(second.result.send.prompt, /search issues/);
+  assert.equal(second.result.state.pendingReports.length, 0);
+
+  const third = await runPoller(tools, second.result.state);
+  assert.equal(third.result.send, undefined, "both failures are deduplicated");
 });
