@@ -66,17 +66,20 @@ context and an instruction to investigate and fix or report. There is no
 central collector and no cross-automation reporting. Expected conditions (lock
 contention, backoff retries, normal skips) are only logged.
 
-Runner and Nudger post each notification through the OpenCode API and record
-its fingerprint (`runner-reports.json`, `nudger-reports.json` in
-`$DISPATCH_STATE_DIR`) only after the delivery succeeded. An undelivered
-notification stays unmarked and is retried on the next pass; identical
-failures are deduplicated.
+Runner and Nudger post each notification through the OpenCode API and keep
+undelivered reports pending in their ledger (`runner-reports.json`,
+`nudger-reports.json` in `$DISPATCH_STATE_DIR`). A pending report is retried on
+later passes, even healthy ones, and moves to the delivered fingerprints only
+after the delivery succeeded; identical failures are deduplicated.
 
 The GitHub poller is a code automation: a run returns at most one `send`, so
 distinct failures are queued in the automation state and handed off one per
-run. The runtime commits the state only after the handoff is durable, so an
-undelivered notification stays queued and is retried instead of being marked
-as reported.
+run. Unsent entries are never evicted; only the delivered fingerprints are
+bounded. The runtime commits the state only after the handoff is durable: in
+`anomalyco/opencode` v2.5.0, `packages/core/src/automation.ts` passes the
+state-writing `complete` callback to `sessions.prompt`, so it runs only once
+the prompt is admitted. An undelivered notification therefore stays queued and
+is retried instead of being marked as reported.
 
 ## Files
 

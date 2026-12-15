@@ -276,7 +276,9 @@ test("runner retries a report whose delivery failed before marking it notified",
 
   const first = runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, failing);
   assert.equal(reportPrompts(first.calls).length, 1);
-  assert.equal(files.has("/state/runner-reports.json"), false, "nothing is recorded before delivery succeeds");
+  const queued = JSON.parse(files.get("/state/runner-reports.json"));
+  assert.deepEqual(queued.notified, {}, "nothing is marked notified before delivery succeeds");
+  assert.equal(Object.keys(queued.pending).length, 1, "the undelivered report is persisted");
 
   const second = runShell(
     shellScript("runner.automation.json", "RUNNER_EOF"),
@@ -285,7 +287,32 @@ test("runner retries a report whose delivery failed before marking it notified",
     runnerApi({ "get /api/session?limit=100": () => ({ data: [] }) })
   );
   assert.equal(reportPrompts(second.calls).length, 1, "the undelivered report is retried");
-  assert.equal(files.has("/state/runner-reports.json"), true);
+  const recorded = JSON.parse(files.get("/state/runner-reports.json"));
+  assert.deepEqual(recorded.pending, {});
+  assert.equal(Object.keys(recorded.notified).length, 1);
+});
+
+test("runner retries a one-off report on a healthy pass", () => {
+  const files = new Map();
+  const failing = runnerApi({
+    "get /api/session?limit=100": () => ({ data: [] }),
+    "post /api/session/ses_system/prompt": () => {
+      throw new Error("delivery down");
+    }
+  });
+
+  const first = runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, failing);
+  assert.equal(reportPrompts(first.calls).length, 1);
+
+  // The failure does not recur, yet its undelivered report is retried.
+  const second = runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, runnerApi());
+  assert.equal(reportPrompts(second.calls).length, 1);
+  const recorded = JSON.parse(files.get("/state/runner-reports.json"));
+  assert.deepEqual(recorded.pending, {});
+  assert.equal(Object.keys(recorded.notified).length, 1);
+
+  const third = runShell(shellScript("runner.automation.json", "RUNNER_EOF"), RUNNER_ENV, files, runnerApi());
+  assert.equal(reportPrompts(third.calls).length, 0, "the delivered report is not repeated");
 });
 
 // ---------------------------------------------------------------------------
@@ -374,11 +401,44 @@ test("nudger retries a report whose delivery failed without a prompt storm", () 
 
   const first = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, failing);
   assert.equal(reportPrompts(first.calls).length, 1, "the failed nudge delivery is reported once");
-  assert.equal(files.has("/state/nudger-reports.json"), false);
+  const queued = JSON.parse(files.get("/state/nudger-reports.json"));
+  assert.deepEqual(queued.notified, {});
+  assert.equal(Object.keys(queued.pending).length, 1);
 
   const second = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, nudgerApi());
   assert.equal(reportPrompts(second.calls).length, 1);
-  assert.equal(files.has("/state/nudger-reports.json"), true);
+  const recorded = JSON.parse(files.get("/state/nudger-reports.json"));
+  assert.deepEqual(recorded.pending, {});
+  assert.equal(Object.keys(recorded.notified).length, 1);
+});
+
+test("nudger retries a one-off report on a healthy pass", () => {
+  const files = new Map();
+  const failing = nudgerApi({
+    "post /api/session/ses_system/prompt": () => {
+      throw new Error("delivery down");
+    }
+  });
+
+  const first = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, failing);
+  assert.equal(reportPrompts(first.calls).length, 1);
+
+  // A concluded session means the nudge failure does not recur, yet its
+  // undelivered report is retried.
+  const concluded = () =>
+    nudgerApi({
+      "get /api/session/ses_ticket/message?limit=20&order=desc": () => ({
+        data: [{ type: "assistant", content: [{ type: "text", text: "already concluded" }] }]
+      })
+    });
+  const second = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, concluded());
+  assert.equal(reportPrompts(second.calls).length, 1);
+  const recorded = JSON.parse(files.get("/state/nudger-reports.json"));
+  assert.deepEqual(recorded.pending, {});
+  assert.equal(Object.keys(recorded.notified).length, 1);
+
+  const third = runShell(shellScript("nudger.automation.json", "NUDGER_EOF"), NUDGER_ENV, files, concluded());
+  assert.equal(reportPrompts(third.calls).length, 0, "the delivered report is not repeated");
 });
 
 test("nudger reports a corrupt ledger instead of silently skipping", () => {
@@ -460,4 +520,28 @@ test("poller sends one notification per distinct failure across runs", async () 
 
   const third = await runPoller(tools, second.result.state);
   assert.equal(third.result.send, undefined, "both failures are deduplicated");
+});
+
+test("poller delivers every queued report instead of dropping the oldest", async () => {
+  const tools = pollerTools();
+  let state = {
+    pendingReports: Array.from({ length: 25 }, (_, index) => ({
+      key: "operation " + index + "|boom",
+      operation: "operation " + index,
+      message: "boom"
+    }))
+  };
+
+  const prompts = [];
+  for (let index = 0; index < 25; index++) {
+    const { result } = await runPoller(tools, state);
+    assert.ok(result.send, "queued report " + index + " is delivered");
+    prompts.push(result.send.prompt);
+    state = result.state;
+    assert.equal(state.pendingReports.length, 24 - index, "no queued report is evicted");
+  }
+
+  assert.equal(new Set(prompts).size, 25, "every report is delivered exactly once");
+  const extra = await runPoller(tools, state);
+  assert.equal(extra.result.send, undefined);
 });
