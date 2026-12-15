@@ -29,6 +29,10 @@ const SESSION_TITLE = process.env.DISPATCHER_SESSION_TITLE || "Dispatcher";
 const SESSION_AGENT = process.env.DISPATCHER_AGENT || "build";
 const SESSION_DIRECTORY = process.env.DISPATCHER_DIRECTORY || "/srv";
 const DRY_RUN = process.argv.includes("--dry-run");
+// Parameters the payload templates require without a default: the reconciler
+// refuses to start without them, like the other services refuse to start
+// without their required configuration.
+const MANDATORY = ["OPENCODE_PASSWORD", "BOT_LOGIN", "BOT_EMAIL", "MAINTAINER_LOGIN"];
 
 function log(message) {
   console.log(new Date().toISOString() + " " + message);
@@ -235,6 +239,12 @@ async function runOnce() {
 const ONE_SHOT =
   DRY_RUN || REBUILD_SESSION || process.argv.includes("--once");
 const INTERVAL_MS = Number(process.env.RECONCILE_INTERVAL || 300) * 1000;
+
+const missing = MANDATORY.filter((name) => !process.env[name]);
+if (missing.length > 0) {
+  console.error("missing required environment: " + missing.join(", "));
+  process.exit(1);
+}
 
 function failed(err) {
   // A missing server or a transient API error must not stop the loop.
