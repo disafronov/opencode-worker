@@ -119,13 +119,16 @@ async function ensureSession() {
         ok = false;
       }
       // The session belongs to the deployment directory: one moved to another
-      // project is moved back on the next pass. A failed move is logged and
+      // project is moved back on the next pass. The move always lands on a safe
+      // step boundary, so it never interrupts in-flight work; steer (the
+      // default, passed explicitly) applies it on the next boundary instead of
+      // waiting for the session to go idle. A failed move is logged and
       // retried, it does not block the automation reconciliation.
       const currentDirectory = session.location && session.location.directory;
       if (typeof currentDirectory === "string" && path.resolve(currentDirectory) !== path.resolve(SESSION_DIRECTORY)) {
         log("session directory is " + currentDirectory + "; moving to " + SESSION_DIRECTORY);
         try {
-          await api("post", "/api/session/" + SESSION_ID + "/move", { directory: SESSION_DIRECTORY });
+          await api("post", "/api/session/" + SESSION_ID + "/move", { directory: SESSION_DIRECTORY, delivery: "steer" });
         } catch (err) {
           console.error("session move failed: " + (err.message || err));
         }
