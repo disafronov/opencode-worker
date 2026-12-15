@@ -8,7 +8,7 @@ No dispatcher plugin is required.
 
 | Component | Interval | Purpose |
 |---|---|---|
-| Reconciler | 60 seconds in Compose (300 seconds script fallback) | Converges the dispatcher session and automation definitions. |
+| Reconciler | 10 seconds (`RECONCILE_INTERVAL`; same default in `reconciler.js`) | Converges the dispatcher session and automation definitions. |
 | GitHub poller | 5 minutes | Detects GitHub activity and queues work. |
 | Runner | 1 minute | Delivers queued work, provisions worktrees and performs cleanup. |
 | Nudger | 10 minutes | Nudges recently stopped ticket sessions without a detected result or conclusion. |

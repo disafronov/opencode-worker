@@ -25,8 +25,9 @@ Docker Compose deployment for an OpenCode worker environment.
 2. Set required passwords:
 
    - `.opencode.env`: set a non-empty `OPENCODE_PASSWORD`
-   - `.reconciler.env`: set the same `OPENCODE_PASSWORD` (the reconciler CLI
-     authenticates to the OpenCode server; it receives no other credentials)
+   - `.reconciler.env`: set the same `OPENCODE_PASSWORD` (the reconciler
+     authenticates to the OpenCode server over HTTP; it receives no other
+     credentials)
    - `.code-server.env`: set a non-empty `PASSWORD` (different from `OPENCODE_PASSWORD`)
 
 3. Create local config files from examples:
