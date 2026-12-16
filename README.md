@@ -17,22 +17,21 @@ Docker Compose deployment for an OpenCode worker environment.
 
 ## Setup
 
-1. Create local environment files from examples:
+Use Docker Compose 2.24.0 or later. All dotenv files are optional.
 
-   ```sh
-   cp .env.example .env
-   cp .opencode.env.example .opencode.env
-   cp .reconciler.env.example .reconciler.env
-   cp .code-server.env.example .code-server.env
-   ```
+1. Supply the values in `.env.example` via the deployment environment or
+   a private project `.env` (mode 0600). Set the three identity fields and
+   two distinct passwords. Compose passes `OPENCODE_PASSWORD` to OpenCode
+   and the reconciler, and `CODE_SERVER_PASSWORD` to code-server as `PASSWORD`.
 
-2. Set required passwords:
-
-   - `.opencode.env`: set a non-empty `OPENCODE_PASSWORD`
-   - `.reconciler.env`: set the same `OPENCODE_PASSWORD` (the reconciler
-     authenticates to the OpenCode server over HTTP; it receives no other
-     credentials)
-   - `.code-server.env`: set a non-empty `PASSWORD` (different from `OPENCODE_PASSWORD`)
+2. **Before upgrading**, copy the existing OpenCode password and code-server
+   password into those two project settings. The previous service files
+   cannot supply Compose interpolation. Remove duplicate password entries
+   once the new configuration is verified. For optional settings use
+   `.opencode.env`, `.reconciler.env`, `.code-server.env` or
+   `.github-invitations-reconciler.env` next to Compose. Explicit environment
+   entries take precedence. Move any custom invitation interval into the
+   invitation service file. Verify with `docker compose config --quiet`.
 
 3. Create local config files from examples:
 
@@ -48,9 +47,7 @@ Docker Compose deployment for an OpenCode worker environment.
 
    `config/github-invitations-token` holds the bot's GitHub token for the
    standalone invitation reconciler; it must belong to the account named by
-   `GITHUB_INVITE_LOGIN` in `.env`. Reuse an existing PAT with the required
-   access; creating a new token is not required. The trusted inviters and repository owners
-   are in `GITHUB_INVITE_ALLOWED_LOGINS` (empty trusts nobody).
+   `BOT_LOGIN`. Reuse the existing PAT. Review the trust policy below.
 
    The GitHub route in `config/mcp-auth.json.example` carries
    `X-MCP-Toolsets: default,notifications`: the dispatcher poller processes
@@ -161,9 +158,9 @@ The image supports exactly four variables:
 | Variable | Source | Meaning |
 |---|---|---|
 | `GITHUB_INVITE_TOKEN` | Docker secret `github-invitations-token` | GitHub token of the bot account. Never a Compose value. |
-| `GITHUB_INVITE_LOGIN` | `.env` | Expected login of that token; verified against `GET /user`. |
-| `GITHUB_INVITE_ALLOWED_LOGINS` | `.env` | Comma-separated trusted inviters and repository owners. Empty trusts nobody. |
-| `GITHUB_INVITE_INTERVAL` | `.env` | Seconds between passes, default `60`. |
+| `GITHUB_INVITE_LOGIN` | `BOT_LOGIN` | Expected login of that token; verified against `GET /user`. |
+| `GITHUB_INVITE_ALLOWED_LOGINS` | `MAINTAINER_LOGIN` unless explicitly overridden in the Compose environment | Comma-separated trusted inviters and repository owners. Empty trusts nobody. |
+| `GITHUB_INVITE_INTERVAL` | `.github-invitations-reconciler.env` | Seconds between passes, default `60`. |
 
 The container wrapper copies the secret into `GITHUB_INVITE_TOKEN`; the token
 never appears in the Compose file, `docker inspect` or the workspace. A
@@ -199,18 +196,11 @@ the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
    If the token is rotated, write the new value directly into the new file;
    never `cat` it into the terminal or a Compose variable.
 
-2. Set the policy in `.env`:
-
-   ```
-   GITHUB_INVITE_LOGIN=disafronov-bot
-   GITHUB_INVITE_ALLOWED_LOGINS=disafronov
-   GITHUB_INVITE_INTERVAL=60
-   ```
-
-   `GITHUB_INVITE_LOGIN` must be the token's account. List every trusted
-   inviter or repository owner in the allowlist; it replaces the old
-   hardcoded policy. The old `DISPATCH_GITHUB_INVITATIONS` flag is gone; do
-   not re-add it.
+2. Verify that `BOT_LOGIN` matches the PAT account. Remove the old
+   `GITHUB_INVITE_LOGIN` and `DISPATCH_GITHUB_INVITATIONS` settings.
+   By default the service trusts the maintainer as inviter or repository
+   owner. Set `GITHUB_INVITE_ALLOWED_LOGINS` in the Compose environment
+   for a different list. An explicitly empty value disables acceptance.
 
 3. Keep the official GitHub MCP route and its `notifications` toolset. With
    Reconciler 1.3.7 the poller detects these tools directly; the old
