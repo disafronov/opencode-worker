@@ -207,7 +207,13 @@ expect_networks "opencode joins kleidophoros and reconciliation" opencode "kleid
 expect_networks "code-server joins kleidophoros" code-server "kleidophoros "
 expect_networks "kleidophoros joins kleidophoros only" kleidophoros "kleidophoros "
 expect_networks "reconciler joins reconciliation only" reconciler "reconciliation "
-expect_networks "github-invitations-reconciler joins github-invitations only" github-invitations-reconciler "github-invitations "
+services=$(compose config --services) || exit 1
+if printf '%s\n' "$services" | grep -Fxq github-invitations-reconciler; then
+	invitations_enabled=yes
+	expect_networks "github-invitations-reconciler joins github-invitations only" github-invitations-reconciler "github-invitations "
+else
+	invitations_enabled=no
+fi
 expect_ok "opencode publishes its port" test -n "$(compose port opencode 4096 2>/dev/null)"
 expect_ok "code-server publishes its port" test -n "$(compose port code-server 8080 2>/dev/null)"
 
@@ -275,8 +281,9 @@ expect_ok "the github MCP route through Kleidophoros still exists" \
 
 # --- standalone invitation reconciler -------------------------------------
 
-invitations=$(cid github-invitations-reconciler)
-if [ -n "$invitations" ]; then
+if [ "$invitations_enabled" = no ]; then
+	skip "experimental invitation profile is disabled"
+elif invitations=$(cid github-invitations-reconciler) && [ -n "$invitations" ]; then
 	expect_ok "github-invitations-reconciler is running" \
 		test running = "$(docker inspect -f '{{.State.Status}}' "$invitations" 2>/dev/null)"
 	expect_ok "github-invitations-reconciler has no published ports in Docker" \

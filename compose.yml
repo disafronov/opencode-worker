@@ -15,8 +15,6 @@ services:
     env_file:
       - path: .opencode.env
         required: false
-    environment:
-      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?}
 
     volumes:
       - workspace:/srv
@@ -72,8 +70,7 @@ services:
 
     environment:
       OPENCODE_SERVER: http://opencode:4096
-      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?}
-      # Required identity, validated by Compose interpolation like a password:
+      # Required identity, validated by Compose interpolation:
       # `docker compose` refuses to start without them.
       BOT_LOGIN: ${BOT_LOGIN:?}
       BOT_EMAIL: ${BOT_EMAIL:?}
@@ -102,8 +99,6 @@ services:
     env_file:
       - path: .code-server.env
         required: false
-    environment:
-      PASSWORD: ${CODE_SERVER_PASSWORD:?}
 
     volumes:
       - code-server-home:/home/coder
@@ -150,6 +145,7 @@ services:
   # OpenCode and MCP: no agent volume, no agent network, no published port,
   # internet egress for the GitHub API (not destination-filtered).
   github-invitations-reconciler:
+    profiles: [github-invitations]
     image: ghcr.io/disafronov/github-invitations-reconciler:1.0.0
     user: node
     restart: always
