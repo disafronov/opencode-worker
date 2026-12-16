@@ -10,7 +10,7 @@ Docker Compose deployment for an OpenCode worker environment.
   [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler))
 - `code-server` — browser-based editor (`ghcr.io/coder/code-server:4.150.0`)
 - `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.2`)
-- `github-invitations-reconciler` — standalone GitHub repository-invitation
+- `github-invitations-reconciler` — experimental, opt-in GitHub repository-invitation
   reconciler (`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`; sources
   in [disafronov/github-invitations-reconciler](https://github.com/disafronov/github-invitations-reconciler),
   see [GitHub invitations reconciler](#github-invitations-reconciler))
@@ -19,35 +19,27 @@ Docker Compose deployment for an OpenCode worker environment.
 
 Use Docker Compose 2.24.0 or later. All dotenv files are optional.
 
-1. Supply the values in `.env.example` via the deployment environment or
-   a private project `.env` (mode 0600). Set the three identity fields and
-   two distinct passwords. Compose passes `OPENCODE_PASSWORD` to OpenCode
-   and the reconciler, and `CODE_SERVER_PASSWORD` to code-server as `PASSWORD`.
+1. Supply BOT_LOGIN, BOT_EMAIL and MAINTAINER_LOGIN through the deployment
+   environment or project `.env`. Ports and bind addresses have defaults.
+   The default stack needs no invitation token or invitation settings.
 
-2. **Before upgrading**, copy the existing OpenCode password and code-server
-   password into those two project settings. The previous service files
-   cannot supply Compose interpolation. Remove duplicate password entries
-   once the new configuration is verified. For optional settings use
-   `.opencode.env`, `.reconciler.env`, `.code-server.env` or
-   `.github-invitations-reconciler.env` next to Compose. Explicit environment
-   entries take precedence. Move any custom invitation interval into the
-   invitation service file. Verify with `docker compose config --quiet`.
+2. Keep the pre-2.1.1 service password layout. Set matching `OPENCODE_PASSWORD`
+   values in `.opencode.env` and `.reconciler.env`, and a distinct `PASSWORD`
+   in `.code-server.env` (mode 0600). Compose accepts missing service files,
+   but authenticated operation still requires credentials. If you moved
+   passwords to the project environment for 2.1.1, restore the service
+   settings before upgrading, mapping `CODE_SERVER_PASSWORD` to `PASSWORD`.
+   Check authentication before exposing endpoints.
 
 3. Create local config files from examples:
 
    ```sh
    cp config/git-auth.conf.example config/git-auth.conf
    cp config/mcp-auth.json.example config/mcp-auth.json
-   cp config/github-invitations-token.example config/github-invitations-token
-   chmod 600 config/git-auth.conf config/mcp-auth.json config/github-invitations-token
-   sudo chown 1000:1000 config/github-invitations-token
+   chmod 600 config/git-auth.conf config/mcp-auth.json
    ```
 
    Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
-
-   `config/github-invitations-token` holds the bot's GitHub token for the
-   standalone invitation reconciler; it must belong to the account named by
-   `BOT_LOGIN`. Reuse the existing PAT. Review the trust policy below.
 
    The GitHub route in `config/mcp-auth.json.example` carries
    `X-MCP-Toolsets: default,notifications`: the dispatcher poller processes
@@ -124,7 +116,8 @@ The automation sources, payloads and their regression tests live in
 [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler);
 this repository verifies the deployment.
 
-`test/topology.sh` checks the boundaries on real containers: exact network
+`test/topology.sh` follows the active Compose profiles. CI runs it first without
+an invitation secret and again with the experimental profile enabled. It checks the boundaries on real containers: exact network
 membership, DNS reachability in both directions between the invitation
 reconciler and every other service, published ports, reconciler egress,
 invitation token isolation and readability, agent-volume isolation, Git
@@ -142,6 +135,14 @@ Real GitHub API behavior (egress with a real PAT, actually accepting an
 invitation) is a manual smoke test on a deployed host, not a CI check.
 
 ## GitHub invitations reconciler
+
+This experiment is disabled by default. After preparing the secret and reviewing
+trusted logins, set `COMPOSE_PROFILES=github-invitations` in the project `.env`
+or run `docker compose --profile github-invitations up -d` once. To disable an
+existing instance, run `docker compose --profile github-invitations stop github-invitations-reconciler`
+and remove the profile from `COMPOSE_PROFILES`. A running container can outlive
+a change in profile selection. Remove only that stopped container with
+`docker compose --profile github-invitations rm -f github-invitations-reconciler`.
 
 `github-invitations-reconciler` is a standalone service
 (`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`) that accepts trusted
@@ -178,7 +179,7 @@ An existing classic GitHub PAT with the `repo` scope covers the invitation
 endpoints; no new PAT is required. Add `workflow` only if the same token is
 also used for repository automation.
 
-### Migration from `github-extra`
+### Migration from `github-extra` (opt-in only)
 
 The poller invitation phase and the `github-extra` MCP backend are replaced by
 this service. The token can stay the same, and the policy that was hardcoded in
@@ -218,7 +219,7 @@ the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
       automation in OpenCode has been replaced by the 1.3.7 payload (no
       invitation phase). Its persisted state is migrated in place
       ([disafronov/opencode-reconciler#22](https://github.com/disafronov/opencode-reconciler/issues/22)).
-      Then run `docker compose up -d github-invitations-reconciler`.
+      Then enable `COMPOSE_PROFILES=github-invitations` and run `docker compose up -d`.
       Remove the old backend network if it lingers:
       `docker network rm <project>_github-extra`.
    3. Check `docker compose logs github-invitations-reconciler` for
