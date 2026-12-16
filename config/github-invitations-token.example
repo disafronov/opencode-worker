@@ -1,0 +1,5 @@
+# Classic GitHub PAT with the repo scope (workflow only if the same token is
+# used for repository automation). Copy to config/github-invitations-token
+# (Docker secret), chown it to the container node user and chmod 600.
+# Never commit the real token.
+replace-with-classic-pat

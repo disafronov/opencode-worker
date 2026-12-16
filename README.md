@@ -10,8 +10,10 @@ Docker Compose deployment for an OpenCode worker environment.
   [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler))
 - `code-server` — browser-based editor (`codercom/code-server:4.149.1`)
 - `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.2`)
-- `github-extra` — optional GitHub invitation MCP backend
-  (`evilfreelancer/openapi-to-mcp:0.1.7`, see [GitHub invitations backend](#github-invitations-backend))
+- `github-invitations-reconciler` — standalone GitHub repository-invitation
+  reconciler (`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`; sources
+  in [disafronov/github-invitations-reconciler](https://github.com/disafronov/github-invitations-reconciler),
+  see [GitHub invitations reconciler](#github-invitations-reconciler))
 
 ## Setup
 
@@ -37,10 +39,17 @@ Docker Compose deployment for an OpenCode worker environment.
    ```sh
    cp config/git-auth.conf.example config/git-auth.conf
    cp config/mcp-auth.json.example config/mcp-auth.json
-   chmod 600 config/git-auth.conf config/mcp-auth.json
+   cp config/github-invitations-token.example config/github-invitations-token
+   sudo chown 1000:1000 config/github-invitations-token
+   chmod 600 config/git-auth.conf config/mcp-auth.json config/github-invitations-token
    ```
 
    Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
+
+   `config/github-invitations-token` holds the bot's GitHub token for the
+   standalone invitation reconciler; it must belong to the account named by
+   `GITHUB_INVITE_LOGIN` in `.env`. The trusted inviters and repository owners
+   are in `GITHUB_INVITE_ALLOWED_LOGINS` (empty trusts nobody).
 
    The GitHub route in `config/mcp-auth.json.example` carries
    `X-MCP-Toolsets: default,notifications`: the dispatcher poller processes
@@ -68,7 +77,7 @@ docker compose up -d --force-recreate kleidophoros
 - code-server: `${CODE_SERVER_BIND_ADDRESS:-127.0.0.1}:${CODE_SERVER_PORT:-4095}` -> container `8080`
 
 Bind addresses and ports are configured via `.env` (Compose interpolation only).
-`github-extra` publishes no port.
+`github-invitations-reconciler` publishes no port.
 
 ## Volumes
 
@@ -81,31 +90,30 @@ Bind addresses and ports are configured via `.env` (Compose interpolation only).
 
 Each service joins only what it needs:
 
-| Service | `kleidophoros` | `reconciliation` (internal) | `github-extra` |
+| Service | `kleidophoros` | `reconciliation` (internal) | `github-invitations` |
 |---|---|---|---|
-| `opencode` | yes | yes | yes |
-| `code-server` | yes | no | yes |
+| `opencode` | yes | yes | no |
+| `code-server` | yes | no | no |
 | `kleidophoros` | yes | no | no |
 | `reconciler` | no | yes | no |
-| `github-extra` | no | no | yes |
+| `github-invitations-reconciler` | no | no | yes |
 
 - `kleidophoros` is the client network: OpenCode and code-server reach
   Kleidophoros for both Git and MCP. Kleidophoros joins no other network.
 - `reconciliation` is `internal: true` and holds only OpenCode and the
   reconciler. The reconciler reaches `http://opencode:4096` and has no
-  internet, Kleidophoros, code-server or MCP backend access. It gets no
-  `host.docker.internal` mapping.
-- `github-extra` holds the optional invitation backend and the trusted clients
-  that use it directly. Kleidophoros is not a member: Kleidophoros and the
-  backend cannot resolve or reach each other, by name or by IP. It is not
-  internal on purpose: the backend needs HTTPS egress to `api.github.com`.
-  The backend publishes no ports.
+  internet, Kleidophoros, code-server or invitation reconciler access. It gets
+  no `host.docker.internal` mapping.
+- `github-invitations` holds only the standalone invitation reconciler. No
+  agent, Kleidophoros or reconciler is a member: neither side can resolve or
+  reach the other, by name or by IP. It is not internal on purpose: the
+  service needs HTTPS egress to `api.github.com`. It publishes no ports and
+  mounts no agent volume.
 
 Docker networks are mutual: every member can reach every other member of the
-same network. Because OpenCode and code-server join both the client and the
-backend network, they reach both backends, and each backend reaches the
-clients. The bridge through the clients is bidirectional; the isolation is
-between the backends and around the reconciler.
+same network. The invitation reconciler is alone on its network, so it shares
+no bridge with the agents. The isolation is between the invitation reconciler
+and everything else, and around the reconciler.
 
 The host, the Docker daemon and anyone with admin access on it are trusted and
 outside this isolation model.
@@ -117,147 +125,110 @@ The automation sources, payloads and their regression tests live in
 this repository verifies the deployment.
 
 `test/topology.sh` checks the boundaries on real containers: exact network
-membership, DNS and direct-IP reachability in both directions (including
-Kleidophoros against the github-extra backend), published ports, reconciler
-egress, backend secret readability and startup, Git through Kleidophoros and
-the direct MCP `initialize`/`tools/list` surface from both trusted clients. It
-needs a running stack and Docker on the host:
+membership, DNS reachability in both directions between the invitation
+reconciler and every other service, published ports, reconciler egress,
+invitation token isolation and readability, agent-volume isolation, Git
+through Kleidophoros and the official GitHub MCP route. It needs a running
+stack and Docker on the host:
 
 ```sh
 docker compose up -d
-sh test/topology.sh                    # base topology; the direct backend URL must fail
-docker compose --profile github-extra up -d
-sh test/topology.sh                    # full backend isolation and direct MCP checks
+sh test/topology.sh
 ```
 
-The `Topology` GitHub Actions workflow runs both phases on a runner with
-Docker, with mock credentials: a dummy invitation token, and no GitHub
-mutation is issued. Real GitHub API behavior (egress with a real PAT, actually
-accepting an invitation) is a manual smoke test on a deployed host, not a CI
-check.
+The `Topology` GitHub Actions workflow runs it on a runner with Docker, with
+mock credentials: a dummy invitation token, and no GitHub mutation is issued.
+Real GitHub API behavior (egress with a real PAT, actually accepting an
+invitation) is a manual smoke test on a deployed host, not a CI check.
 
-`test/mcp-probe.js` is the dependency-free MCP client used by the topology
-check; it is not part of the Node regression suite.
+## GitHub invitations reconciler
 
-## GitHub invitations backend
+`github-invitations-reconciler` is a standalone service
+(`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`) that accepts trusted
+GitHub repository invitations for the bot account. It is independent of
+OpenCode and MCP: its only egress is the GitHub API, it joins no agent network,
+mounts no agent volume and publishes no port. Sources, tests and the full
+behavior live in
+[disafronov/github-invitations-reconciler](https://github.com/disafronov/github-invitations-reconciler).
 
-`github-extra` is an optional MCP server for the GitHub repository invitation
-operations the official GitHub MCP does not provide. It is a pinned upstream
-[openapi-to-mcp](https://github.com/EvilFreelancer/openapi-to-mcp) image driven
-by `github-extra/openapi.json`.
+### Configuration
 
-It exposes exactly two tools:
+The image supports exactly four variables:
 
-| Tool | GitHub operation |
-|---|---|
-| `github_user_repository_invitations` | `GET /user/repository_invitations` (with `page` / `per_page`) |
-| `github_user_repository_invitations_invitation_id` | `PATCH /user/repository_invitations/{invitation_id}` (accept an invitation) |
+| Variable | Source | Meaning |
+|---|---|---|
+| `GITHUB_INVITE_TOKEN` | Docker secret `github-invitations-token` | GitHub token of the bot account. Never a Compose value. |
+| `GITHUB_INVITE_LOGIN` | `.env` | Expected login of that token; verified against `GET /user`. |
+| `GITHUB_INVITE_ALLOWED_LOGINS` | `.env` | Comma-separated trusted inviters and repository owners. Empty trusts nobody. |
+| `GITHUB_INVITE_INTERVAL` | `.env` | Seconds between passes, default `60`. |
 
-No DELETE, no other REST endpoint, no request body, no arbitrary URL, method or
-header override.
-
-### Credentials
-
-The backend needs a **classic** GitHub PAT with the `repo` scope (GitHub's
-invitation endpoints are covered by it). Add `workflow` only if the same token
-is also used for repository automation; a token with only `repo:invite` is not
-required. It is a Docker secret, never a Compose value or a client setting:
+The container wrapper copies the secret into `GITHUB_INVITE_TOKEN`; the token
+never appears in the Compose file, `docker inspect` or the workspace. A
+file-backed Compose secret keeps the host ownership: `chown` it to the
+container `node` user (UID 1000) and keep it `0600`.
 
 ```sh
-cp config/github-extra-token.example config/github-extra-token
-sudo chown 1000:1000 config/github-extra-token
-chmod 600 config/github-extra-token
-# put the PAT into config/github-extra-token
+cp config/github-invitations-token.example config/github-invitations-token
+sudo chown 1000:1000 config/github-invitations-token
+chmod 600 config/github-invitations-token
+# put the PAT into config/github-invitations-token without echoing it
 ```
 
-A file-backed Compose secret keeps the host file ownership and mode, and the
-backend runs as the `node` user (UID 1000 in the image). If the file belongs to
-another UID, the container cannot read it; the startup wrapper then exits with
-an explicit error instead of running without a token. Do not make the token
-world-readable to work around that: `chown` it to the container user and keep
-`0600` (the topology check verifies readability).
+A classic GitHub PAT with the `repo` scope covers the invitation endpoints.
+Add `workflow` only if the same token is also used for repository automation.
 
-The container wrapper copies the secret into `MCP_API_BEARER_TOKEN` for the
-upstream process; the token is sent to GitHub as
-`Authorization: Bearer <token>`. It is not stored in the workspace, the client
-configuration or the repository, and it is never printed by the wrapper.
+### Migration from `github-extra`
 
-There is no separate inbound MCP token: openapi-to-mcp does not implement
-inbound authentication. Access control is the network isolation described
-above: only the trusted clients join the backend network.
+The poller invitation phase and the `github-extra` MCP backend are replaced by
+this service. The token can stay the same, and the policy that was hardcoded in
+the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
 
-### Enable
-
-The service uses the `github-extra` Compose profile, so it is off by default:
-
-```sh
-docker compose --profile github-extra up -d
-```
-
-Configure the client (for example OpenCode) with the backend URL directly:
-
-```json
-{
-  "mcp": {
-    "github-extra": {
-      "type": "remote",
-      "url": "http://github-extra:3100/mcp"
-    }
-  }
-}
-```
-
-Kleidophoros is not on the `github-extra` network, so there is no
-`config/mcp-auth.json` route for this backend.
-
-Without the profile, the backend is not running and the direct URL fails; the
-rest of the worker keeps working.
-
-### Migration from the Kleidophoros route
-
-Earlier versions proxied the backend through Kleidophoros at
-`http://kleidophoros:8080/mcp/github-extra` and kept a `github-extra` entry in
-`config/mcp-auth.json`. That route cannot work anymore, and the Compose
-default network was renamed to `kleidophoros`. For an existing local
-configuration:
-
-1. Remove the `github-extra` entry from `config/mcp-auth.json`.
-2. Point the MCP client at the direct URL `http://github-extra:3100/mcp`.
-3. Apply the change:
+1. Copy the existing token without printing it, then hand it to the container
+   user:
 
    ```sh
-   docker compose up -d
-   docker compose up -d --force-recreate kleidophoros
+   install -m 600 config/github-extra-token config/github-invitations-token
+   sudo chown 1000:1000 config/github-invitations-token
+   test -s config/github-invitations-token && echo ok
    ```
 
-The old `<project>_default` network is unused afterwards; remove it with
-`docker network rm <project>_default` if it lingers.
+   If the token is rotated, write the new value directly into the new file;
+   never `cat` it into the terminal or a Compose variable.
 
-### OpenAPI subset
+2. Set the policy in `.env`:
 
-`github-extra/openapi.json` is generated in
-[disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler)
-from the official
-[github/rest-api-description](https://github.com/github/rest-api-description)
-at a pinned commit, and vendored here as a deployment artifact. Regenerate and
-review it upstream after updating the pin; do not edit the vendored copy.
+   ```
+   GITHUB_INVITE_LOGIN=disafronov-bot
+   GITHUB_INVITE_ALLOWED_LOGINS=disafronov
+   GITHUB_INVITE_INTERVAL=60
+   ```
 
-The generator keeps only the two operations, inlines parameter references (the
-server does not resolve `#/components/parameters/...`) and copies every
-transitively referenced schema, response and header. The upstream contract test
-guards the result.
+   `GITHUB_INVITE_LOGIN` must be the token's account. List every trusted
+   inviter or repository owner in the allowlist; it replaces the old
+   hardcoded policy. The old `DISPATCH_GITHUB_INVITATIONS` flag is gone; do
+   not re-add it.
 
-### Limitations
+3. Keep `DISPATCH_GITHUB_NOTIFICATIONS` unchanged. It controls the official
+   GitHub MCP notification tools, not invitations.
 
-- openapi-to-mcp 0.1.7 ignores OpenAPI header parameters. The backend therefore
-  does not send `Accept: application/vnd.github+json` or
-  `X-GitHub-Api-Version`; GitHub uses its defaults (JSON media type, current API
-  version). The GitHub description does not define these headers either.
-- A successful `PATCH` returns HTTP 204 with an empty body; the tool reports an
-  empty text result, not an error. GitHub failures are reported as
-  `Error: <message>` with `isError: true`.
-- The image is pinned by tag and digest. Resolve the digest before upgrading:
+4. Roll out in this order, never running two invitation processors at once:
 
-  ```sh
-  docker buildx imagetools inspect evilfreelancer/openapi-to-mcp:0.1.7
-  ```
+   1. If the deployed reconciler still contains the invitation phase, stop it
+      first: `docker compose stop reconciler`. The OpenCode state and its
+      queued tasks stay on their volumes; do not reset them.
+   2. Deploy this stack: `docker compose up -d --remove-orphans`. It removes
+      the old `github-extra` container and starts the standalone service, and
+      the upgraded reconciler migrates its persisted state in place
+      ([disafronov/opencode-reconciler#22](https://github.com/disafronov/opencode-reconciler/issues/22)).
+      Remove the old backend network if it lingers:
+      `docker network rm <project>_github-extra`.
+   3. Check `docker compose logs github-invitations-reconciler` for
+      `starting: login=... interval=... trusted=...` and a successful pass.
+   4. Then delete `config/github-extra-token` and any client MCP entry that
+      pointed at `github-extra`.
+
+5. Do not run the old poller invitation phase and the new service at the same
+   time: both list and `PATCH` the same invitations, so the loser sees
+   `404`/`gone` and the two backoff states diverge. Do not
+   `docker compose down -v` during the switch: the OpenCode state holds the
+   queued tasks that the reconciler migration must preserve.
