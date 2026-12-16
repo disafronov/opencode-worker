@@ -76,7 +76,6 @@ services:
       BOT_LOGIN: ${BOT_LOGIN:?}
       BOT_EMAIL: ${BOT_EMAIL:?}
       MAINTAINER_LOGIN: ${MAINTAINER_LOGIN:?}
-      DISPATCH_GITHUB_NOTIFICATIONS: ${DISPATCH_GITHUB_NOTIFICATIONS:-0}
 
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
@@ -144,7 +143,7 @@ services:
 
   # Standalone GitHub repository-invitation reconciler. It is independent of
   # OpenCode and MCP: no agent volume, no agent network, no published port,
-  # only HTTPS egress to api.github.com.
+  # internet egress for the GitHub API (not destination-filtered).
   github-invitations-reconciler:
     image: ghcr.io/disafronov/github-invitations-reconciler:1.0.0
     user: node
@@ -188,9 +187,8 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev
 
-    # Its own network with no other member: no agent can resolve or reach it,
-    # and it cannot resolve or reach any agent. Not internal, because it needs
-    # HTTPS egress to api.github.com.
+    # Its own bridge with no agent members. Not internal, because the service
+    # needs HTTPS access to the GitHub API. This is not an egress allowlist.
     networks:
       - github-invitations
 
@@ -215,5 +213,5 @@ networks:
   reconciliation:
     internal: true
   # Standalone invitation reconciler network: only that service. Not
-  # internal, because it needs HTTPS egress to api.github.com.
+  # internal, because it needs internet access; destinations are not filtered.
   github-invitations: {}
