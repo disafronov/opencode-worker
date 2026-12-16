@@ -1,10 +1,7 @@
 #!/bin/sh
 # topology.sh - Verify the deployed network and credential boundaries.
 #
-# Requires a running stack (docker compose up -d) and Docker on the host. With
-# the optional github-extra profile (docker compose --profile github-extra up
-# -d) the backend checks run; without it the script checks the base topology
-# and that the direct backend URL fails:
+# Requires a running stack (docker compose up -d) and Docker on the host:
 #
 #   sh test/topology.sh
 #
@@ -118,23 +115,17 @@ tcp_service() {
 	esac
 }
 
-# copy_mcp_probe SERVICE: copy the dependency-free MCP client into a service.
-copy_mcp_probe() {
-	compose exec -T "$1" sh -c 'cat > /tmp/mcp-probe.js' < test/mcp-probe.js
-}
-
-# mcp_probe SERVICE URL EXPECTED_TOOL...: run the MCP client inside a service.
-mcp_probe() {
-	service=$1
-	url=$2
-	shift 2
+# expect_no_invitation_credentials NAME SERVICE: the service neither has the
+# invitation token in its environment nor sees the token secret.
+expect_no_invitation_credentials() {
+	name=$1
+	service=$2
 	case $service in
-		code-server)
-			# The image ships Node inside the code-server tree, not in PATH.
-			bash_probe "$service" 'probe=$1; shift; if command -v node >/dev/null 2>&1; then exec node "$probe" "$@"; fi; exec /usr/lib/code-server/lib/node "$probe" "$@"' /tmp/mcp-probe.js "$url" "$@"
+		code-server|kleidophoros)
+			expect_ok "$name" bash_probe "$service" 'test -z "${GITHUB_INVITE_TOKEN:-}" && test ! -e /run/secrets/github-invitations-token'
 			;;
 		*)
-			compose exec -T "$service" node /tmp/mcp-probe.js "$url" "$@"
+			expect_ok "$name" node_probe "$service" 'process.exit(process.env.GITHUB_INVITE_TOKEN || require("fs").existsSync("/run/secrets/github-invitations-token") ? 1 : 0)'
 			;;
 	esac
 }
@@ -186,7 +177,6 @@ service_port() {
 		opencode) printf '4096\n' ;;
 		code-server) printf '8080\n' ;;
 		kleidophoros) printf '8080\n' ;;
-		github-extra) printf '3100\n' ;;
 		*) printf '\n' ;;
 	esac
 }
@@ -213,16 +203,11 @@ if [ -z "$project" ]; then
 	exit 1
 fi
 
-backend_all=$(compose ps -a -q github-extra 2>/dev/null || true)
-backend_running=$(compose ps --status running -q github-extra 2>/dev/null || true)
-if [ -n "$backend_all" ] && [ -z "$backend_running" ]; then
-	fail "github-extra exists but is not running (startup failed?)"
-fi
-
-expect_networks "opencode joins kleidophoros, github-extra and reconciliation" opencode "github-extra kleidophoros reconciliation "
-expect_networks "code-server joins kleidophoros and github-extra" code-server "github-extra kleidophoros "
+expect_networks "opencode joins kleidophoros and reconciliation" opencode "kleidophoros reconciliation "
+expect_networks "code-server joins kleidophoros" code-server "kleidophoros "
 expect_networks "kleidophoros joins kleidophoros only" kleidophoros "kleidophoros "
 expect_networks "reconciler joins reconciliation only" reconciler "reconciliation "
+expect_networks "github-invitations-reconciler joins github-invitations only" github-invitations-reconciler "github-invitations "
 expect_ok "opencode publishes its port" test -n "$(compose port opencode 4096 2>/dev/null)"
 expect_ok "code-server publishes its port" test -n "$(compose port code-server 8080 2>/dev/null)"
 
@@ -257,7 +242,7 @@ else
 	fail "cannot resolve api.github.com on the host to probe direct-IP egress"
 fi
 
-# --- clients reach Kleidophoros, not the backend ---------------------------
+# --- clients reach Kleidophoros --------------------------------------------
 
 expect_reachable "opencode reaches Kleidophoros" tcp_service opencode kleidophoros 8080
 expect_reachable "code-server reaches Kleidophoros" tcp_service code-server kleidophoros 8080
@@ -288,66 +273,54 @@ fi
 expect_ok "the github MCP route through Kleidophoros still exists" \
 	compose exec -T kleidophoros sh -c 'grep -q "/mcp/github" /run/default.conf'
 
-# --- optional backend -----------------------------------------------------
+# --- standalone invitation reconciler -------------------------------------
 
-if [ -n "$backend_running" ]; then
-	expect_networks "github-extra joins github-extra only" github-extra "github-extra "
-	expect_ok "github-extra publishes no port" test -z "$(compose port github-extra 3100 2>/dev/null)"
-	expect_ok "github-extra has no published ports in Docker" test -z "$(docker port "$backend_running" 2>/dev/null)"
-	expect_ok "github-extra runs as the node user" compose exec -T github-extra sh -c 'test "$(id -un)" = node'
-	expect_ok "github-extra can read its token secret" \
-		compose exec -T github-extra sh -c 'test -r /run/secrets/github-extra-token'
-	expect_ok "github-extra has its OpenAPI spec" compose exec -T github-extra sh -c 'test -f /github-extra/openapi.json'
-	expect_ok "github-extra starts the upstream server" \
-		sh -c "docker inspect -f '{{json .Config.Cmd}}' '$backend_running' | grep -q 'dist/index.js'"
-	expect_reachable "github-extra listens on its MCP port" tcp_probe github-extra 127.0.0.1 3100
+invitations=$(cid github-invitations-reconciler)
+if [ -n "$invitations" ]; then
+	expect_ok "github-invitations-reconciler is running" \
+		test running = "$(docker inspect -f '{{.State.Status}}' "$invitations" 2>/dev/null)"
+	expect_ok "github-invitations-reconciler has no published ports in Docker" \
+		test -z "$(docker port "$invitations" 2>/dev/null)"
+	expect_ok "github-invitations-reconciler runs as the node user" \
+		compose exec -T github-invitations-reconciler sh -c 'test "$(id -un)" = node'
+	expect_ok "github-invitations-reconciler can read its token secret" \
+		compose exec -T github-invitations-reconciler sh -c 'test -r /run/secrets/github-invitations-token'
+	expect_ok "github-invitations-reconciler started with its configuration" \
+		sh -c "docker logs '$invitations' 2>&1 | grep -q 'starting: login='"
+	expect_reachable "github-invitations-reconciler has HTTPS egress to api.github.com" \
+		fetch_probe github-invitations-reconciler https://api.github.com
 
-	# The trusted clients reach the backend directly on its own network;
-	# the reconciler does not.
-	expect_reachable "opencode resolves github-extra" dns_service opencode github-extra
-	expect_reachable "code-server resolves github-extra" dns_service code-server github-extra
-	expect_reachable "opencode reaches the backend" tcp_service opencode github-extra 3100
-	expect_reachable "code-server reaches the backend" tcp_service code-server github-extra 3100
-	expect_blocked "opencode cannot reach the backend through host.docker.internal" \
-		tcp_service opencode host.docker.internal 3100
-	expect_blocked "reconciler does not resolve github-extra" dns_service reconciler github-extra
-	expect_blocked_ips "reconciler cannot reach the backend by IP" reconciler github-extra
+	if mounts=$(docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$invitations" 2>/dev/null); then
+		case $mounts in
+			*/srv*|*/home/node*|*/home/coder*|*/etc/gitconfig*)
+				fail "github-invitations-reconciler shares no agent volume"
+				;;
+			*)
+				pass "github-invitations-reconciler shares no agent volume"
+				;;
+		esac
+	else
+		fail "github-invitations-reconciler shares no agent volume (cannot inspect mounts)"
+	fi
 
-	# Kleidophoros and the backend share no network: neither resolves nor
-	# reaches the other, by name or by IP.
-	expect_blocked "kleidophoros does not resolve github-extra" dns_service kleidophoros github-extra
-	expect_blocked_ips "kleidophoros cannot reach the backend by IP" kleidophoros github-extra
-	expect_blocked "github-extra does not resolve Kleidophoros" dns_service github-extra kleidophoros
-	expect_blocked_ips "github-extra cannot reach Kleidophoros by IP" github-extra kleidophoros
+	# It joins its own network and nothing else: neither side resolves the
+	# other.
+	for peer in opencode code-server kleidophoros reconciler; do
+		expect_blocked "github-invitations-reconciler does not resolve $peer" \
+			dns_service github-invitations-reconciler "$peer"
+	done
+	for client in opencode code-server kleidophoros reconciler; do
+		expect_blocked "$client does not resolve github-invitations-reconciler" \
+			dns_service "$client" github-invitations-reconciler
+	done
 
-	# The backend keeps HTTPS egress and shares its network with the trusted
-	# clients: Docker networks are mutual, so the clients reach it and it
-	# reaches them. Only Kleidophoros and the reconciler are out of reach.
-	expect_reachable "github-extra has HTTPS egress to api.github.com" \
-		fetch_probe github-extra https://api.github.com
-	expect_reachable "github-extra resolves opencode" dns_service github-extra opencode
-	expect_reachable "github-extra reaches opencode" tcp_service github-extra opencode 4096
-	expect_reachable "github-extra resolves code-server" dns_service github-extra code-server
-	expect_reachable "github-extra reaches code-server" tcp_service github-extra code-server 8080
-	expect_blocked "github-extra does not resolve reconciler" dns_service github-extra reconciler
-
-	# End to end: direct MCP initialize and tools/list from both trusted
-	# clients, without the Kleidophoros hop.
-	for client in opencode code-server; do
-		if ! copy_mcp_probe "$client"; then
-			fail "MCP probe: cannot copy the probe into $client"
-		elif mcp_probe "$client" http://github-extra:3100/mcp \
-			github_user_repository_invitations \
-			github_user_repository_invitations_invitation_id; then
-			pass "MCP initialize and tools/list from $client expose exactly the two invitation tools"
-		else
-			fail "MCP initialize and tools/list from $client expose exactly the two invitation tools"
-		fi
+	# The token stays in this service: no other container has it in its
+	# environment or sees the secret file.
+	for service in opencode code-server kleidophoros reconciler; do
+		expect_no_invitation_credentials "$service has no invitation token" "$service"
 	done
 else
-	skip "github-extra is not running: backend isolation checks need --profile github-extra"
-	expect_blocked "the direct github-extra MCP URL fails while the profile is disabled" \
-		node_probe opencode "fetch('http://github-extra:3100/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'topology',version:'0'}}})}).then(()=>process.exit(0)).catch(()=>process.exit(3))"
+	fail "github-invitations-reconciler is not running"
 fi
 
 if [ "$failed" -ne 0 ]; then

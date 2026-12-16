@@ -36,45 +36,36 @@ jobs:
           # an explicitly anonymous one needs no credentials.
           printf 'github.com "";\n' > config/git-auth.conf
           # It also requires one MCP upstream. The public GitHub MCP route is
-          # never called in this phase; github-extra is a direct client URL,
-          # not a Kleidophoros route.
+          # never called here.
           printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
-          printf 'ci-dummy-token\n' > config/github-extra-token
+          printf 'ci-dummy-token\n' > config/github-invitations-token
           # File-backed Compose secrets keep the host ownership, and the
-          # backend runs as node (UID 1000): the token must belong to it.
-          # Keep the token private; never make it world-readable. Set the mode
-          # before the chown: afterwards the runner no longer owns the file.
-          chmod 600 config/git-auth.conf config/mcp-auth.json config/github-extra-token
-          sudo chown 1000:1000 config/github-extra-token
+          # invitation reconciler runs as node (UID 1000): the token must
+          # belong to it. Keep the token private; never make it
+          # world-readable. Set the mode before the chown: afterwards the
+          # runner no longer owns the file.
+          chmod 600 config/git-auth.conf config/mcp-auth.json config/github-invitations-token
+          sudo chown 1000:1000 config/github-invitations-token
 
       - name: Validate the Compose file
-        run: |
-          set -euo pipefail
-          docker compose config --quiet
-          docker compose --profile github-extra config --quiet
+        run: docker compose config --quiet
 
-      - name: Start the base stack and check the disabled profile
+      - name: Start the stack and run the topology checks
         run: |
           set -euo pipefail
           docker compose up -d --wait --wait-timeout 300
           sh test/topology.sh
 
-      - name: Enable the github-extra profile
-        run: |
-          set -euo pipefail
-          docker compose --profile github-extra up -d --wait --wait-timeout 300
-          sh test/topology.sh
-
       - name: Container logs
         if: failure()
         run: |
-          docker compose --profile github-extra ps -a
-          docker compose --profile github-extra logs --no-color
-          for container in $(docker compose --profile github-extra ps -a -q); do
+          docker compose ps -a
+          docker compose logs --no-color
+          for container in $(docker compose ps -a -q); do
             docker inspect -f '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container"
             docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}health exit {{.ExitCode}}: {{.Output}}{{end}}{{end}}' "$container"
           done
 
       - name: Tear down
         if: always()
-        run: docker compose --profile github-extra down -v --remove-orphans
+        run: docker compose down -v --remove-orphans

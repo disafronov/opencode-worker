@@ -36,11 +36,10 @@ services:
       - /tmp:rw,exec,nosuid,nodev,mode=1777
 
     # A trusted client: it reaches Kleidophoros (Git and MCP) on the
-    # kleidophoros network, the github-extra MCP directly on the github-extra
-    # network, and the reconciler target on the reconciliation network.
+    # kleidophoros network and the reconciler target on the reconciliation
+    # network.
     networks:
       - kleidophoros
-      - github-extra
       - reconciliation
 
     depends_on:
@@ -77,7 +76,6 @@ services:
       BOT_LOGIN: ${BOT_LOGIN:?}
       BOT_EMAIL: ${BOT_EMAIL:?}
       MAINTAINER_LOGIN: ${MAINTAINER_LOGIN:?}
-      DISPATCH_GITHUB_INVITATIONS: ${DISPATCH_GITHUB_INVITATIONS:-0}
       DISPATCH_GITHUB_NOTIFICATIONS: ${DISPATCH_GITHUB_NOTIFICATIONS:-0}
 
     tmpfs:
@@ -114,11 +112,9 @@ services:
           subpath: gitconfig
           nocopy: true
 
-    # A trusted client with full Kleidophoros access (Git and MCP) and direct
-    # access to the github-extra MCP backend.
+    # A trusted client with full Kleidophoros access (Git and MCP).
     networks:
       - kleidophoros
-      - github-extra
 
     depends_on:
       kleidophoros:
@@ -142,85 +138,69 @@ services:
       - /run
       - /var/cache/nginx
 
-    # Clients reach it on the kleidophoros network only: it shares no network
-    # with the privileged MCP backend.
+    # Clients reach it on the kleidophoros network only.
     networks:
       - kleidophoros
 
-  # Optional GitHub invitation backend. It exposes only the two operations
-  # described by github-extra/openapi.json and is reachable only from the
-  # trusted clients (opencode, code-server) on its own network.
-  # Start it with: docker compose --profile github-extra up -d
-  github-extra:
-    image: evilfreelancer/openapi-to-mcp:0.1.7
-    profiles:
-      - github-extra
+  # Standalone GitHub repository-invitation reconciler. It is independent of
+  # OpenCode and MCP: no agent volume, no agent network, no published port,
+  # only HTTPS egress to api.github.com.
+  github-invitations-reconciler:
+    image: ghcr.io/disafronov/github-invitations-reconciler:1.0.0
+    user: node
     restart: always
     init: true
     read_only: true
-    user: node
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
 
-    # The upstream server takes the GitHub token from its environment, so a
-    # minimal wrapper copies it from the Docker secret. It never appears in
-    # the Compose configuration or in `docker inspect`. A file-backed Compose
+    # The service reads the token from GITHUB_INVITE_TOKEN only, so a minimal
+    # wrapper copies it from the Docker secret. It never appears in the
+    # Compose configuration or in `docker inspect`. A file-backed Compose
     # secret keeps the host file ownership, so a 0600 file owned by another
     # UID is unreadable for the node user; fail with the fix instead of
-    # crashing later on an empty token.
-    command:
+    # starting with an invalid configuration.
+    entrypoint:
       - /bin/sh
       - -c
       - |
         set -eu
-        if [ ! -s /run/secrets/github-extra-token ]; then
-          echo "github-extra-token is empty or not readable by uid $$(id -u); chown it to the container user and keep it 0600" >&2
+        if [ ! -s /run/secrets/github-invitations-token ]; then
+          echo "github-invitations-token is empty or not readable by uid $$(id -u); chown it to the container user and keep it 0600" >&2
           exit 1
         fi
-        MCP_API_BEARER_TOKEN="$$(cat /run/secrets/github-extra-token)"
-        export MCP_API_BEARER_TOKEN
-        exec node dist/index.js
+        GITHUB_INVITE_TOKEN="$$(cat /run/secrets/github-invitations-token)"
+        export GITHUB_INVITE_TOKEN
+        exec node src/index.js
 
     environment:
-      MCP_OPENAPI_SPEC: /github-extra/openapi.json
-      MCP_API_BASE_URL: https://api.github.com
-      # Defense in depth: only these two operations become MCP tools even if
-      # the mounted spec were wider.
-      MCP_INCLUDE_ENDPOINTS: get:/user/repository_invitations,patch:/user/repository_invitations/{invitation_id}
-      MCP_TOOL_PREFIX: github
-      MCP_SERVER_NAME: github-extra
-      MCP_HOST: 0.0.0.0
-      MCP_PORT: "3100"
-
-    volumes:
-      - type: bind
-        source: ./github-extra/openapi.json
-        target: /github-extra/openapi.json
-        read_only: true
-        bind:
-          create_host_path: false
+      # Non-secret policy. The login must match the token's account; an empty
+      # allowlist trusts nobody.
+      GITHUB_INVITE_LOGIN: ${GITHUB_INVITE_LOGIN:?}
+      GITHUB_INVITE_ALLOWED_LOGINS: ${GITHUB_INVITE_ALLOWED_LOGINS:-}
+      GITHUB_INVITE_INTERVAL: ${GITHUB_INVITE_INTERVAL:-60}
 
     secrets:
-      - github-extra-token
+      - github-invitations-token
 
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev
 
-    # No client network and no published ports: only the trusted clients
-    # reach it directly, while the backend keeps HTTPS egress to
-    # api.github.com.
+    # Its own network with no other member: no agent can resolve or reach it,
+    # and it cannot resolve or reach any agent. Not internal, because it needs
+    # HTTPS egress to api.github.com.
     networks:
-      - github-extra
+      - github-invitations
 
 secrets:
   git-auth:
     file: ./config/git-auth.conf
   mcp-auth:
     file: ./config/mcp-auth.json
-  github-extra-token:
-    file: ./config/github-extra-token
+  github-invitations-token:
+    file: ./config/github-invitations-token
 
 volumes:
   workspace:
@@ -234,7 +214,6 @@ networks:
   # Internal network: only opencode and reconciler, no egress.
   reconciliation:
     internal: true
-  # Privileged backend network: the github-extra MCP backend and the trusted
-  # clients that use it directly. Kleidophoros is not a member. Not internal,
-  # because the backend needs HTTPS egress to api.github.com.
-  github-extra: {}
+  # Standalone invitation reconciler network: only that service. Not
+  # internal, because it needs HTTPS egress to api.github.com.
+  github-invitations: {}
