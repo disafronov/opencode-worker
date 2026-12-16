@@ -92,7 +92,7 @@ services:
       - opencode
 
   code-server:
-    image: codercom/code-server:4.150.0
+    image: ghcr.io/coder/code-server:4.150.0
     restart: always
     working_dir: /srv
 
