@@ -49,6 +49,17 @@ jobs:
       - name: Validate the Compose file
         run: docker compose config --quiet
 
+      - name: Pull code-server with Coder's GHCR mirror as fallback
+        run: |
+          set -euo pipefail
+          image=$(docker compose config --format json | jq -er '.services["code-server"].image')
+          if ! docker pull "$image"; then
+            [[ "$image" == codercom/code-server:* ]] || exit 1
+            mirror="ghcr.io/coder/code-server:${image##*:}"
+            docker pull "$mirror"
+            docker tag "$mirror" "$image"
+          fi
+
       - name: Start the stack and run the topology checks
         run: |
           set -euo pipefail
