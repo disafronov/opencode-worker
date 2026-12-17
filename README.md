@@ -4,14 +4,14 @@ Docker Compose deployment for an OpenCode worker environment.
 
 ## Services
 
-- `opencode` — OpenCode runtime (`ghcr.io/disafronov/opencode-runtime:2.1.2`)
+- `opencode` — OpenCode runtime (`ghcr.io/disafronov/opencode-runtime`)
 - `reconciler` — keeps the system session and poller automations alive
-  (`ghcr.io/disafronov/opencode-reconciler:1.3.8`; sources and tests live in
+  (`ghcr.io/disafronov/opencode-reconciler`; sources and tests live in
   [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler))
-- `code-server` — browser-based editor (`ghcr.io/coder/code-server:4.150.0`)
-- `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros:2.0.2`)
+- `code-server` — browser-based editor (`ghcr.io/coder/code-server`)
+- `kleidophoros` — credential-injecting proxy for Git and MCP (`ghcr.io/disafronov/kleidophoros`)
 - `github-invitations-reconciler` — experimental, opt-in GitHub repository-invitation
-  reconciler (`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`; sources
+  reconciler (`ghcr.io/disafronov/github-invitations-reconciler`; sources
   in [disafronov/github-invitations-reconciler](https://github.com/disafronov/github-invitations-reconciler),
   see [GitHub invitations reconciler](#github-invitations-reconciler))
 
@@ -145,7 +145,7 @@ a change in profile selection. Remove only that stopped container with
 `docker compose --profile github-invitations rm -f github-invitations-reconciler`.
 
 `github-invitations-reconciler` is a standalone service
-(`ghcr.io/disafronov/github-invitations-reconciler:1.0.0`) that accepts trusted
+(`ghcr.io/disafronov/github-invitations-reconciler`) that accepts trusted
 GitHub repository invitations for the bot account. It is independent of
 OpenCode and MCP: it uses the GitHub API, joins no agent network,
 mounts no agent volume and publishes no port. Sources, tests and the full
@@ -203,8 +203,7 @@ the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
    owner. Set `GITHUB_INVITE_ALLOWED_LOGINS` in the Compose environment
    for a different list. An explicitly empty value disables acceptance.
 
-3. Keep the official GitHub MCP route and its `notifications` toolset. With
-   Reconciler 1.3.7 the poller detects these tools directly; the old
+3. Keep the official GitHub MCP route and its `notifications` toolset. The poller detects these tools directly; the old
    `DISPATCH_GITHUB_NOTIFICATIONS` flag is no longer used. The default MCP
    server name is `github` (`POLLER_GITHUB_MCP_SERVER` in `.reconciler.env`).
 
@@ -216,7 +215,7 @@ the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
       This removes the old `github-extra` backend. Stopping the external
       reconciler alone would not stop native OpenCode automations.
    2. Check `docker compose logs reconciler` and verify the `poller-github`
-      automation in OpenCode has been replaced by the 1.3.7 payload (no
+      automation in OpenCode has been replaced by the current payload (no
       invitation phase). Its persisted state is migrated in place
       ([disafronov/opencode-reconciler#22](https://github.com/disafronov/opencode-reconciler/issues/22)).
       Then enable `COMPOSE_PROFILES=github-invitations` and run `docker compose up -d`.
