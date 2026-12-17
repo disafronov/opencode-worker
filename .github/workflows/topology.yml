@@ -6,10 +6,6 @@ name: Topology
     branches:
       - main
       - rc
-  push:
-    branches:
-      - main
-      - rc
 
 jobs:
   topology:
