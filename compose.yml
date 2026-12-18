@@ -1,6 +1,6 @@
 services:
   opencode:
-    image: ghcr.io/disafronov/opencode-runtime:2.1.3
+    image: ghcr.io/disafronov/opencode-runtime:2.1.4
     restart: always
     init: true
     read_only: true
