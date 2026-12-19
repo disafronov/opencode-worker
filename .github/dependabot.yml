@@ -9,11 +9,13 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+      timezone: "Asia/Yerevan"
     labels:
       - "dependencies"
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "daily"
+      timezone: "Asia/Yerevan"
     labels:
       - "dependencies"
