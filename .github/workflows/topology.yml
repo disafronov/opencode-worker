@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
-      group: topology-${{ github.event.pull_request.number || github.ref }}
+      group: topology-${{ github.ref }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -21,19 +21,14 @@ jobs:
       - name: Prepare local configuration
         run: |
           set -euo pipefail
-          cp .env.example .env
-          # All service env files may be absent during Compose interpolation.
-          docker compose config --quiet
-          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .opencode.env
-          printf 'OPENCODE_PASSWORD=ci-opencode-password\n' > .reconciler.env
-          printf 'PASSWORD=ci-code-server-password\n' > .code-server.env
-          # Kleidophoros refuses to start without at least one Git upstream;
-          # an explicitly anonymous one needs no credentials.
-          printf 'github.com "";\n' > config/git-auth.conf
-          # It also requires one MCP upstream. The public GitHub MCP route is
-          # never called here.
-          printf '{"github":{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ci-dummy-token"}}}\n' > config/mcp-auth.json
-          chmod 600 config/git-auth.conf config/mcp-auth.json
+          for example in .env.example .*.env.example config/git-auth.conf.example config/mcp-auth.json.example; do
+            cp "$example" "${example%.example}"
+          done
+          # Fill the copied examples as an operator would, using test-only values.
+          sed -i 's/^OPENCODE_PASSWORD=$/OPENCODE_PASSWORD=ci-opencode-password/' .opencode.env .reconciler.env
+          sed -i 's/^PASSWORD=$/PASSWORD=ci-code-server-password/' .code-server.env
+          sed -i 's/^# git.example.org "";$/github.com "";/' config/git-auth.conf
+          chmod 600 .opencode.env .reconciler.env .code-server.env config/git-auth.conf config/mcp-auth.json
 
       - name: Start the default stack without invitation credentials
         run: |
@@ -47,12 +42,12 @@ jobs:
       - name: Enable experimental invitations and check isolation
         run: |
           set -euo pipefail
-          printf 'ci-dummy-token\n' > config/github-invitations-token
+          cp config/github-invitations-token.example config/github-invitations-token
+          sed -i '/^#/d' config/github-invitations-token
           chmod 600 config/github-invitations-token
           sudo chown 1000:1000 config/github-invitations-token
           export COMPOSE_PROFILES=github-invitations
-          docker compose config --services | grep -Fx github-invitations-reconciler
-          docker compose up -d --wait --wait-timeout 300
+          docker compose up -d --no-deps --no-recreate --wait --wait-timeout 300 github-invitations-reconciler
           sh test/topology.sh
 
       - name: Container logs
