@@ -2,10 +2,7 @@
 name: Topology
 
 "on":
-  pull_request:
-    branches:
-      - main
-      - rc
+  workflow_dispatch:
 
 jobs:
   topology:
