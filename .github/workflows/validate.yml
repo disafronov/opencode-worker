@@ -1,0 +1,29 @@
+---
+name: Validate configuration
+
+"on":
+  pull_request:
+    branches:
+      - main
+      - rc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: raven-actions/actionlint@v2
+      - name: Validate Compose examples
+        run: |
+          set -euo pipefail
+          for example in .env.example .*.env.example config/*.example; do
+            cp "$example" "${example%.example}"
+          done
+          jq -e . config/mcp-auth.json >/dev/null
+          docker compose config --format json | jq -e -f test/config.jq
+          docker compose --profile github-invitations config --format json | jq -e --argjson invitations true -f test/config.jq
