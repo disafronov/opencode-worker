@@ -116,7 +116,9 @@ The automation sources, payloads and their regression tests live in
 [disafronov/opencode-reconciler](https://github.com/disafronov/opencode-reconciler);
 this repository verifies the deployment.
 
-`test/topology.sh` follows the active Compose profiles. CI runs it first without
+Pull requests run static validation of the supplied configuration examples and both Compose profiles, including declared service, network, port and secret boundaries. No containers are started.
+
+`test/topology.sh` follows the active Compose profiles. The manually dispatched Topology workflow runs it first without
 an invitation secret and again with the experimental profile enabled. It checks the boundaries on real containers: exact network
 membership, DNS reachability in both directions between the invitation
 reconciler and every other service, published ports, reconciler egress,
