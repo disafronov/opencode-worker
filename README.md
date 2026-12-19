@@ -29,7 +29,7 @@ Use Docker Compose 2.24.0 or later. All dotenv files are optional.
    but authenticated operation still requires credentials. If you moved
    passwords to the project environment for 2.1.1, restore the service
    settings before upgrading, mapping `CODE_SERVER_PASSWORD` to `PASSWORD`.
-   Check authentication before exposing endpoints.
+   The supplied examples contain public demonstration passwords. Replace them before deployment; never expose endpoints using these values. Check authentication before exposing endpoints.
 
 3. Create local config files from examples:
 
@@ -39,7 +39,7 @@ Use Docker Compose 2.24.0 or later. All dotenv files are optional.
    chmod 600 config/git-auth.conf config/mcp-auth.json
    ```
 
-   Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
+   The Git example enables anonymous github.com access for public repositories. Replace the anonymous entry with authenticated credentials if needed. Fill in credentials as needed. Empty or whitespace-only secret files are treated by Kleidophoros as "not configured".
 
    The GitHub route in `config/mcp-auth.json.example` carries
    `X-MCP-Toolsets: default,notifications`: the dispatcher poller processes
