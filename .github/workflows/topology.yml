@@ -24,10 +24,6 @@ jobs:
           for example in .env.example .*.env.example config/git-auth.conf.example config/mcp-auth.json.example; do
             cp "$example" "${example%.example}"
           done
-          # Fill the copied examples as an operator would, using test-only values.
-          sed -i 's/^OPENCODE_PASSWORD=$/OPENCODE_PASSWORD=ci-opencode-password/' .opencode.env .reconciler.env
-          sed -i 's/^PASSWORD=$/PASSWORD=ci-code-server-password/' .code-server.env
-          sed -i 's/^# git.example.org "";$/github.com "";/' config/git-auth.conf
           chmod 600 .opencode.env .reconciler.env .code-server.env config/git-auth.conf config/mcp-auth.json
 
       - name: Start the default stack without invitation credentials
@@ -43,7 +39,6 @@ jobs:
         run: |
           set -euo pipefail
           cp config/github-invitations-token.example config/github-invitations-token
-          sed -i '/^#/d' config/github-invitations-token
           chmod 600 config/github-invitations-token
           sudo chown 1000:1000 config/github-invitations-token
           export COMPOSE_PROFILES=github-invitations
