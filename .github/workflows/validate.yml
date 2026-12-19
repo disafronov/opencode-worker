@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: raven-actions/actionlint@v2
+      - uses: ibiqlik/action-yamllint@v3
+        with:
+          file_or_dir: .
+          config_file: .yamllint
+          strict: true
       - name: Validate Compose examples
         run: |
           set -euo pipefail
