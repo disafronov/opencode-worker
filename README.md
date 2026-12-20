@@ -20,7 +20,7 @@ Docker Compose deployment for an OpenCode worker environment.
 Use Docker Compose 2.24.0 or later. All dotenv files are optional.
 
 1. Supply BOT_LOGIN, BOT_EMAIL and MAINTAINER_LOGIN through the deployment
-   environment or project `.env`. Ports and bind addresses have defaults.
+   environment or project `.env`. Replace the example identity values with your own bot and maintainer accounts. Ports and bind addresses have defaults.
    The default stack needs no invitation token or invitation settings.
 
 2. Keep the pre-2.1.1 service password layout. Set matching `OPENCODE_PASSWORD`
@@ -185,7 +185,7 @@ also used for repository automation.
 
 The poller invitation phase and the `github-extra` MCP backend are replaced by
 this service. The token can stay the same, and the policy that was hardcoded in
-the poller (`inviters`/`owners`: `disafronov`) becomes configuration.
+the poller (trusted inviters and owners) becomes configuration.
 
 1. Copy the existing token without printing it, then hand it to the container
    user:
