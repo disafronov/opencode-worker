@@ -7,7 +7,7 @@ name: Topology
 jobs:
   topology:
     name: "Topology"
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 30
     concurrency:
       group: topology-${{ github.ref }}
