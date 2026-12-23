@@ -53,7 +53,7 @@ services:
   reconciler:
     # No OpenCode runtime: the reconciler talks plain HTTP to the API. The
     # image ships the reconciler and the automation payloads.
-    image: ghcr.io/disafronov/opencode-reconciler:1.6.2
+    image: ghcr.io/disafronov/opencode-reconciler:1.6.3
     user: node
     restart: always
     init: true
