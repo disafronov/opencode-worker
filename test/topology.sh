@@ -203,6 +203,11 @@ if [ -z "$project" ]; then
 	exit 1
 fi
 
+init_cid=$(compose ps -a -q opencode-init)
+expect_ok "opencode-init completed successfully" test "exited:0" = "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$init_cid" 2>/dev/null)"
+expect_ok "opencode-init has no network" test none = "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$init_cid" 2>/dev/null)"
+expect_ok "opencode can access its configuration" compose exec -T opencode sh -c 'test -r /home/node/.config/opencode && test -x /home/node/.config/opencode && test -w /home/node/.config'
+
 expect_networks "opencode joins kleidophoros and reconciliation" opencode "kleidophoros reconciliation "
 expect_networks "code-server joins kleidophoros" code-server "kleidophoros "
 expect_networks "kleidophoros joins kleidophoros only" kleidophoros "kleidophoros "
