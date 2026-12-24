@@ -1,4 +1,35 @@
 services:
+  opencode-init:
+    image: busybox:1.37
+    user: "0:0"
+    restart: "no"
+    read_only: true
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /home/node/.config
+        chown 1000:1000 /home/node /home/node/.config
+        chmod u+rwx /home/node /home/node/.config
+        chown -R 1000:1000 /config
+        chmod -R u+rX /config
+    volumes:
+      - opencode-home:/home/node
+      - type: bind
+        source: ./config/opencode
+        target: /config
+        bind:
+          create_host_path: false
+
   opencode:
     image: ghcr.io/disafronov/opencode-runtime:2.1.7
     restart: always
@@ -44,6 +75,8 @@ services:
       - reconciliation
 
     depends_on:
+      opencode-init:
+        condition: service_completed_successfully
       kleidophoros:
         condition: service_healthy
 
