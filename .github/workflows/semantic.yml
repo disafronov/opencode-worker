@@ -11,7 +11,10 @@ name: Semantic
       - main
       - rc
   schedule:
-    - cron: '23 3 * * 1-5'
+    # Maintenance is a no-op unless eligible dependency updates are pending.
+    # Hourly keeps a merged image bump on main within an hour of an hourly
+    # deployment update.
+    - cron: '23 * * * *'
   workflow_dispatch:
 
 env:
