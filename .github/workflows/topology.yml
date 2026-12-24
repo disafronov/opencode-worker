@@ -30,6 +30,8 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e config/github-invitations-token
+          sudo chown -R 0:0 config/opencode
+          sudo chmod -R go-rwx config/opencode
           docker compose up -d --wait --wait-timeout 300
           services=$(docker compose ps --all --services)
           if grep -Fxq github-invitations-reconciler <<< "$services"; then exit 1; fi
