@@ -179,7 +179,7 @@ services:
   # internet egress for the GitHub API (not destination-filtered).
   github-invitations-reconciler:
     profiles: [github-invitations]
-    image: ghcr.io/disafronov/github-invitations-reconciler:1.0.0
+    image: ghcr.io/disafronov/github-invitations-reconciler:1.0.1
     user: node
     restart: always
     init: true
