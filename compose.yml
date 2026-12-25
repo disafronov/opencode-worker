@@ -1,6 +1,6 @@
 services:
   opencode-init:
-    image: busybox:1.37
+    image: busybox:1.38
     user: "0:0"
     restart: "no"
     read_only: true
