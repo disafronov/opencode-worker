@@ -17,9 +17,9 @@ services:
       - /bin/sh
       - -ec
       - |
-        mkdir -p /home/node/.config
-        chown 1000:1000 /home/node /home/node/.config
-        chmod u+rwx /home/node /home/node/.config
+        mkdir -p /home/node/.config /home/node/opencode-automations
+        chown 1000:1000 /home/node /home/node/.config /home/node/opencode-automations
+        chmod u+rwx /home/node /home/node/.config /home/node/opencode-automations
         chown -R 1000:1000 /config
         chmod -R u+rX /config
     volumes:
