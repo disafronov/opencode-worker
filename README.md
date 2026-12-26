@@ -72,7 +72,7 @@ Bind addresses and ports are configured via `.env` (Compose interpolation only).
 ## Volumes
 
 - `workspace` — shared workspace mounted at `/srv`
-- `opencode-home` — OpenCode home (`/home/node`)
+- `opencode-home` — OpenCode home (`/home/node`), including the dedicated automation location `/home/node/opencode-automations`
 - `code-server-home` — code-server home (`/home/coder`)
 - `git-config` — generated Git config shared from Kleidophoros
 
