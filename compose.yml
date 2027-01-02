@@ -31,7 +31,7 @@ services:
           create_host_path: false
 
   opencode:
-    image: ghcr.io/disafronov/opencode-runtime:2.1.8
+    image: ghcr.io/disafronov/opencode-runtime:2.1.9
     restart: always
     init: true
     read_only: true
